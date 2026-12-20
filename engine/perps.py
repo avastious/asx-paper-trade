@@ -30,11 +30,14 @@ equals the sum of deposits exactly.
 import math
 
 from config.perps import (
-    DEFAULT_LEVERAGE, INSURANCE_ACCOUNT, INSURANCE_SEED_CASH, LEVERAGE_SETTING_MAX, MAKER_FEE_BPS, TAKER_FEE_BPS,
+    DEFAULT_LEVERAGE, HANDOVER_SECONDS, INSURANCE_ACCOUNT, INSURANCE_SEED_CASH, LEVERAGE_SETTING_MAX, MAKER_FEE_BPS,
+    TAKER_FEE_BPS,
 )
 from engine.exchange import UNITS_PER_DOLLAR, Account, Exchange, Order
+from engine.funding import FundingClock, funding_payments, premium
 from engine.margin import effective_leverage, liquidation_price
-from session.policy import maintenance_rate
+from engine.mark import MarkTracker
+from session.policy import liquidations_allowed, maintenance_rate
 from session.state import SessionState, to_utc
 
 ISO_SEP = "~"
@@ -43,10 +46,17 @@ ISO_SEP = "~"
 class PerpExchange(Exchange):
     kinds = ("bot", "margin", "insurance")
 
-    def __init__(self, tickers, store=None, insurance_cash: float = INSURANCE_SEED_CASH, **kwargs):
+    def __init__(self, tickers, store=None, insurance_cash: float = INSURANCE_SEED_CASH,
+                 handover_seconds: float = HANDOVER_SECONDS, **kwargs):
         super().__init__(tickers, store=store, **kwargs)
-        self.oracle: dict[str, dict] = {}              # ticker -> price, sigma, state, source, as_of
+        self.handover_seconds = float(handover_seconds)
+        MarkTracker(handover_seconds=self.handover_seconds)       # validates the range
+        self.oracle: dict[str, dict] = {}              # ticker -> price, sigma, state, source, as_of, stale
         self.marks: dict[str, float] = {}              # ticker -> current mark (engine/mark.py)
+        self.trackers: dict[str, MarkTracker] = {}
+        self.last_price: dict[str, float] = {}         # ticker -> last trade price
+        self.funding = FundingClock()
+        self.funding_log: list[dict] = []
         self.entry: dict[str, dict[str, float]] = {}   # account -> ticker -> average entry price
         self.lev: dict[str, dict[str, int]] = {}       # account -> ticker -> leverage setting
         self.isolated: dict[str, tuple[str, str]] = {} # sub-account -> (parent, ticker)
@@ -99,12 +109,63 @@ class PerpExchange(Exchange):
     def update_oracle(self, ticker: str, price: float, sigma: float, now, state, source: str) -> list[Order]:
         now = to_utc(now)
         self.oracle[ticker] = {"price": float(price), "sigma": float(sigma), "state": SessionState(state).value,
-                               "source": source, "as_of": now}
+                               "source": source, "as_of": now, "stale": False}
         return self.set_reference(ticker, price, sigma, now, SessionState(state).value)
 
-    def clear_oracle(self, ticker: str) -> None:
-        self.oracle.pop(ticker, None)
+    def mark_oracle_stale(self, ticker: str) -> None:
+        """No fresh oracle: no new orders (no reference), the mark and funding samples stop,
+        and liquidations of accounts holding the stock pause. Positions keep their last mark."""
+        if ticker in self.oracle:
+            self.oracle[ticker]["stale"] = True
         self.clear_reference(ticker)
+
+    def liquidations_paused(self, ticker: str, now) -> bool:
+        o = self.oracle.get(ticker)
+        if o is None or o["stale"] or not liquidations_allowed(o["state"]):
+            return True
+        tr = self.trackers.get(ticker)
+        return tr is not None and tr.in_handover(now)
+
+    # --- the per-tick cycle: mark, funding, liquidations --------------------------------------
+
+    def step(self, now) -> None:
+        """Update every mark, sample premiums, settle funding on the hour, run liquidations."""
+        now = to_utc(now)
+        for tk, o in self.oracle.items():
+            if o["stale"] or tk not in self.refs:
+                continue
+            tr = self.trackers.get(tk)
+            if tr is None:
+                tr = self.trackers[tk] = MarkTracker(handover_seconds=self.handover_seconds)
+            r = self.refs[tk]
+            m = tr.update(now, o["price"], r["band_lo"], r["band_hi"], self.best_bid(tk), self.best_ask(tk),
+                          self.last_price.get(tk), o["source"])
+            self.marks[tk] = m
+            self.funding.sample(tk, now, premium(m, o["price"]))
+        hour = self.funding.due(now)
+        if hour is not None:
+            self._settle_funding(hour)
+        self.run_liquidations(now)
+        self.sweep_isolated()
+
+    def run_liquidations(self, now) -> None:   # the liquidation engine (milestone C3)
+        return None
+
+    def _settle_funding(self, hour) -> None:
+        ins = self.accounts[INSURANCE_ACCOUNT]
+        for tk, info in self.funding.settle(hour).items():
+            o = self.oracle[tk]
+            pos = {a.id: a.positions.get(tk, 0) for a in self.accounts.values() if a.positions.get(tk, 0)}
+            pays, residue = funding_payments(pos, o["price"], info["rate"])
+            for a, u in pays.items():
+                self.accounts[a].cash_units -= u
+            ins.cash_units -= residue
+            self.funding_log.append({
+                "time": hour.isoformat(), "ticker": tk, "rate": info["rate"], "premium_mean": info["premium_mean"],
+                "samples": info["samples"], "oracle": o["price"], "mark": self.marks.get(tk), "state": o["state"],
+                "open_interest": sum(q for q in pos.values() if q > 0),
+                "paid_by_longs": sum(u for a, u in pays.items() if pos[a] > 0) / UNITS_PER_DOLLAR,
+            })
 
     def mark(self, ticker: str) -> float | None:
         m = self.marks.get(ticker)
@@ -294,6 +355,7 @@ class PerpExchange(Exchange):
         self._update_entry(buyer, ticker, qty, price)
         self._update_entry(seller, ticker, -qty, price)
         super()._settle(buyer, seller, ticker, units, qty, taker)
+        self.last_price[ticker] = price
         ins = self.accounts[INSURANCE_ACCOUNT]
         for acct_id in (buyer, seller):
             acct = self.accounts[acct_id]
