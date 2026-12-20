@@ -42,6 +42,14 @@ Do not start a later phase until the user asks for it.
 4. **Dividends** for live come from the hand-kept `data/corporate_actions.csv`; without an entry the record is flagged `dividend_source: none`. No paid dividend source.
 5. **Auto-start** (Windows Task Scheduler) is left for later.
 
+## Decisions (2026-12-20, after Phase 2)
+
+1. **Bots stay pegged** (`LEARNING_WEIGHT = 0`).
+2. **γ for `mm_deep` and `mm_wide`** is 60 and 120 (was 15 and 10): the same γ/κ as `mm_core`, so their inventory skew as a share of their half-spread matches `mm_core`'s at every limit use and σ. Before/after in `reports/phase2_notes.md`.
+3. **Daytime spread** stays at about 24 bps.
+4. **Price band** stays at 3σ with a 25 bps floor.
+5. **Auctions** are not decided: don't build them; trading stays continuous.
+
 ## Hard rules
 
 - **Time.** Do all time maths in UTC. Store timestamps as tz-aware UTC and convert only at the edges, using `zoneinfo` (`Australia/Sydney`, `America/New_York`). Never use naive datetimes, fixed UTC offsets or `pytz`. Sydney and New York change daylight saving on different dates, so the gap between them is not constant; get session times from the zone, never hard-code them as UTC. `tzdata` is a dependency because Windows has no system tz database.

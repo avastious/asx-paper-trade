@@ -257,8 +257,12 @@ class Simulation:
             gross = sum(abs(q) * prices[tk] for tk, q in acct.positions.items() if q)
             net = sum(q * prices[tk] for tk, q in acct.positions.items() if q)
             use = [abs(acct.positions.get(tk, 0)) / lim for tk, lim in bot.limits.items()]
+            stock_abs = [abs(acct.positions.get(tk, 0)) * prices[tk] for tk in bot.limits if tk in prices]
             self.bot_rows.append({"now": now, "bot": bot.name, "pnl": bot.pnl(prices), "gross_inventory": gross,
-                                  "net_inventory": net, "max_limit_use": max(use, default=0.0),
+                                  "net_inventory": net,
+                                  "max_abs_stock_inventory": max(stock_abs, default=0.0),
+                                  "mean_abs_stock_inventory": float(np.mean(stock_abs)) if stock_abs else 0.0,
+                                  "max_limit_use": max(use, default=0.0),
                                   "mean_limit_use": float(np.mean(use)) if use else 0.0,
                                   "share_at_limit": float(np.mean([u >= 0.9 for u in use])) if use else 0.0})
 
@@ -315,6 +319,8 @@ def bots_table(sim: Simulation, bot_paths: pd.DataFrame) -> pd.DataFrame:
             "volume_aud": vol, "pnl_per_volume_bps": 1e4 * p["pnl"].iloc[-1] / vol if vol else np.nan,
             "fill_rate_pct": 100 * sim.bot_filled[bot.name] / max(1, bot.stats["qty_posted"]),
             "max_gross_inventory_aud": p["gross_inventory"].max(),
+            "peak_abs_stock_inventory_aud": p["max_abs_stock_inventory"].max(),
+            "mean_abs_stock_inventory_aud": p["mean_abs_stock_inventory"].mean(),
             "max_limit_use_pct": 100 * p["max_limit_use"].max(),
             "mean_limit_use_pct": 100 * p["mean_limit_use"].mean(),
             "stock_time_at_90pct_limit_pct": 100 * p["share_at_limit"].mean(),

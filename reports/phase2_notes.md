@@ -74,9 +74,9 @@ The plan allowed using Aureous's matching engine if it has one. That would need 
   | bot | style | γ | δ_min | κ | levels | Q per stock |
   |---|---|---|---|---|---|---|
   | `mm_core` | tight | 30 | 3 bps | 0.25 | 3 | A$0.4m |
-  | `mm_deep` | deep | 15 | 6 bps | 0.5 | 5 | A$1m |
+  | `mm_deep` | deep | 60 (was 15) | 6 bps | 0.5 | 5 | A$1m |
   | `mm_skew` | strongly inventory-averse | 80 | 4 bps | 0.3 | 3 | A$0.15m |
-  | `mm_wide` | wide | 10 | 12 bps | 1.0 | 4 | A$2m |
+  | `mm_wide` | wide | 120 (was 10) | 12 bps | 1.0 | 4 | A$2m |
 
 - **Refresh.** A bot refreshes every second, or sooner if the fair price moves more than one price step. On a refresh it keeps resting orders that already match its ladder, so they keep their time priority, and replaces only the rest.
 - **Per-state multipliers:**
@@ -125,7 +125,7 @@ The plan allowed using Aureous's matching engine if it has one. That would need 
 - Over all states, the book mid sits a median 5.1 bps from the oracle.
 - The pre-open median is wider than the overnight median because of the 1.25 multiplier. It narrows from 09:40.
 
-**Bots** (PnL is marked to the oracle; the bots start flat).
+**Bots** (PnL is marked to the oracle; the bots start flat). This table and the PnL-by-state table are from the first run, with the original γ. The re-run with the new γ is under "Decisions (after Phase 2)" below.
 
 | bot | final PnL, A$ | max drawdown, A$ | volume, A$m | PnL / volume, bps | fill rate of posted qty | mean / max limit use | stock-time ≥ 90% of limit |
 |---|---|---|---|---|---|---|---|
@@ -175,7 +175,7 @@ The plan allowed using Aureous's matching engine if it has one. That would need 
 
 ## Known issues
 
-1. **Bot parameters are first guesses** (γ, δ_min, κ, sizes and limits in `config/market.py`). `mm_deep` and `mm_wide` hold large one-sided inventory because their γ is low, and `mm_wide` almost never trades. Tuning them against the simulation would be tuning on synthetic flow, so I left them as written.
+1. **Bot parameters are first guesses** (δ_min, κ, sizes and limits in `config/market.py`). γ for `mm_deep` and `mm_wide` was raised by a fixed rule (decision 2 below); `mm_wide` still almost never trades.
 2. **Simulation flow is synthetic and uninformed**, and its volume and arrival rates are arbitrary. Bot PnL, fill rates and spreads depend on these choices.
 3. **The arbitrage model is one step late.** Bots refresh every second live, but in the one-minute simulation they re-quote once per step, after arbitrage. Pick-off risk is therefore overstated relative to live, although live the oracle also only moves every minute.
 4. **No auctions in the paper market.** Continuous matching runs 24/7, and the session state only changes how the bots quote and how σ is sourced. There is no uncrossing at 10:00 or 16:10.
@@ -186,9 +186,31 @@ The plan allowed using Aureous's matching engine if it has one. That would need 
 
 ## Decisions needed
 
+*Answered after Phase 2: 1 to 4 and 6 (see "Decisions (after Phase 2)" below; auctions stay undecided and unbuilt). 5 stays open.*
+
 1. **Pegged or learning bots.** The learning weight is a config value, `LEARNING_WEIGHT` in `config/market.py`, and is **0 (pegged)** by default. With 0.5, the simulated mid tracks the oracle less closely (see above).
 2. **Bot parameters and the number of bots.** Keep the four first-guess bots, or raise γ for `mm_deep` and `mm_wide` so their inventory mean-reverts?
 3. **Daytime spreads.** Spreads in continuous trading are about 24 bps, set by the uncertainty of a 20-minute-delayed price. Keep that, which is the honest uncertainty, or quote tighter in the day and accept more pick-off risk when the delayed price catches up?
 4. **Price band** of 3σ with a 25 bps minimum: keep it, or change it?
 5. **Aureous matching engine.** Use this standalone engine, or move to Aureous's later if access becomes available?
 6. **Auctions.** Add real opening and closing uncrossing auctions to the paper market, or keep continuous matching 24/7? This would be a scope change, so it is not done.
+
+## Decisions (after Phase 2)
+
+1. **Bots stay pegged**: `LEARNING_WEIGHT = 0`.
+2. **γ raised for `mm_deep` and `mm_wide`** so they do not sit on large long inventory: 15 → **60** and 10 → **120**.
+   - **How chosen.** `mm_core`, `mm_deep` and `mm_wide` all have δ_min / κ = 12 bps, so each half-spread is κ (12 bps + σ). The skew at limit use u is u γ σ², so skew / half-spread = u (γ / κ) σ² / (12 bps + σ). Giving `mm_deep` and `mm_wide` the same γ / κ as `mm_core` (30 / 0.25 = 120) makes their skew, as a share of their own half-spread, equal to `mm_core`'s at every limit use and every σ. It was fixed by this rule before the re-run, not by searching on simulated PnL. A test pins it (`tests/test_bots.py::test_deep_and_wide_skew_like_core`).
+   - **Re-run** of the default simulation (same seed, path and flow), before → after. |inventory| is per stock, marked to the oracle; "% of limit" is |position| / limit.
+
+     | bot | peak \|inv\|, A$ | peak, % of limit | mean \|inv\|, A$ | mean, % of limit | stock-time ≥ 90% of limit | final PnL, A$ | max drawdown, A$ |
+     |---|---|---|---|---|---|---|---|
+     | `mm_core` | 408k → 406k | 100% → 100% | 130k → 128k | 34% → 33% | 3.8% → 2.2% | 1,232k → 1,177k | 16k → 16k |
+     | **`mm_deep`** | **946k → 774k** | **100% → 79%** | **328k → 141k** | **35% → 15%** | **4.5% → 0%** | **61k → 155k** | **76k → 44k** |
+     | `mm_skew` | 150k → 150k | 100% → 100% | 24k → 23k | 16% → 16% | 0.1% → 0.5% | 368k → 368k | 4k → 4k |
+     | **`mm_wide`** | **533k → 337k** | **31% → 19%** | **77k → 75k** | **4.0% → 3.9%** | **0% → 0%** | **−0.2k → +21k** | **38k → 20k** |
+
+   - Net inventory across all stocks now peaks at A$2.1m for `mm_deep` (was 3.1m) and A$1.4m for `mm_wide` (was 1.8m). Both still lean long, because the synthetic flow and the 16:11 handover jumps are not symmetric over these 12 days, but they no longer sit at the limit. The other bots change only through the shared book.
+   - Spreads and tracking by state are unchanged to within 1 bps (continuous median spread 23.4 bps). Results: `reports/output/phase2_sim/` (after) and `reports/output/phase2_sim_gamma_before/` (before); the committed chart `reports/phase2_sample_pnl_inventory.png` is the new run.
+3. **Daytime spread stays at about 24 bps** (the honest uncertainty of a 20-minute-delayed price).
+4. **Price band stays at 3σ with a 25 bps floor.**
+5. **Auctions: not decided, not built.** Trading stays continuous 24/7.

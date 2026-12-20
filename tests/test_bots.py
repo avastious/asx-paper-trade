@@ -174,6 +174,21 @@ def test_config_bots():
         BotParams(**b)
 
 
+def test_deep_and_wide_skew_like_core():
+    """User decision 2 after Phase 2: at any limit use and sigma, mm_deep's and mm_wide's
+    inventory skew as a share of their half-spread equals mm_core's."""
+    bots = {b["name"]: BotParams(**b) for b in BOTS}
+
+    def skew_over_half_spread(p, use, sigma):
+        return use * p.gamma * sigma ** 2 / half_spread(p.delta_min_bps / 1e4, p.kappa, sigma)
+
+    for name in ("mm_deep", "mm_wide"):
+        for use in (0.25, 0.5, 1.0):
+            for sigma in (0.0037, 0.0076, 0.0148):
+                assert skew_over_half_spread(bots[name], use, sigma) == pytest.approx(
+                    skew_over_half_spread(bots["mm_core"], use, sigma))
+
+
 # --- reference (uncertainty from the Phase 1 band) ---------------------------------------------
 
 def test_sigma_from_band_inverts_an_80pct_normal_band():

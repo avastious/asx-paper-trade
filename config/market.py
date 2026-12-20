@@ -64,15 +64,22 @@ SIGMA_FLOOR_BPS = 5.0
 #   size_notional / F * depth_growth^k * state size_mult * min(1, sigma_ref / sigma)
 # Inventory limit Q (shares) = inventory_limit_notional / F at start, enforced by the
 # bot (total bids <= Q - q, total asks <= Q + q) and by the exchange.
+#
+# gamma (user decision 2 after Phase 2). mm_core, mm_deep and mm_wide all have
+# delta_min / kappa = 12 bps, so their half-spread is kappa * (12 bps + sigma). Their skew
+# at limit use u is u * gamma * sigma^2, so skew / half-spread = u * (gamma / kappa) *
+# sigma^2 / (12 bps + sigma). Giving mm_deep and mm_wide mm_core's gamma / kappa
+# (30 / 0.25 = 120) makes that ratio equal to mm_core's at every limit use and every
+# sigma: gamma 60 and 120 (were 15 and 10). Chosen by this rule, not from simulated PnL.
 # ---------------------------------------------------------------------------
 BOTS = [
     {"name": "mm_core", "gamma": 30.0, "delta_min_bps": 3.0, "kappa": 0.25, "levels": 3, "level_spacing": 0.5,
      "size_notional": 25_000.0, "depth_growth": 1.5, "inventory_limit_notional": 400_000.0, "sigma_ref_bps": 30.0},
-    {"name": "mm_deep", "gamma": 15.0, "delta_min_bps": 6.0, "kappa": 0.5, "levels": 5, "level_spacing": 0.6,
+    {"name": "mm_deep", "gamma": 60.0, "delta_min_bps": 6.0, "kappa": 0.5, "levels": 5, "level_spacing": 0.6,
      "size_notional": 50_000.0, "depth_growth": 1.3, "inventory_limit_notional": 1_000_000.0, "sigma_ref_bps": 30.0},
     {"name": "mm_skew", "gamma": 80.0, "delta_min_bps": 4.0, "kappa": 0.3, "levels": 3, "level_spacing": 0.5,
      "size_notional": 15_000.0, "depth_growth": 1.5, "inventory_limit_notional": 150_000.0, "sigma_ref_bps": 30.0},
-    {"name": "mm_wide", "gamma": 10.0, "delta_min_bps": 12.0, "kappa": 1.0, "levels": 4, "level_spacing": 0.5,
+    {"name": "mm_wide", "gamma": 120.0, "delta_min_bps": 12.0, "kappa": 1.0, "levels": 4, "level_spacing": 0.5,
      "size_notional": 100_000.0, "depth_growth": 1.2, "inventory_limit_notional": 2_000_000.0, "sigma_ref_bps": 30.0},
 ]
 
