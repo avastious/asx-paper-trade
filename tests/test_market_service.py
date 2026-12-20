@@ -151,7 +151,7 @@ def synthetic_path():
 
 
 def test_simulation_runs_and_keeps_invariants():
-    from engine.sim import Simulation, apply_halts, by_state_table, summary_dict
+    from engine.sim import Simulation, apply_halts, by_state_table, pnl_by_state, summary_dict
 
     path = apply_halts(synthetic_path(), halts=[("BHP.AX", "2026-12-15", time(10, 30), time(10, 45))])
     assert (path[(path["ticker"] == "BHP.AX")]["state"] == "halted").sum() == 15
@@ -161,6 +161,10 @@ def test_simulation_runs_and_keeps_invariants():
     assert {"pre_open", "continuous", "halted"} <= set(table.index)
     assert table.loc["halted", "spread_bps_median"] > table.loc["continuous", "spread_bps_median"]
     s = summary_dict(sim, samples)
+    pnl = pnl_by_state(samples, pd.DataFrame(sim.bot_rows))
+    assert "handover pre_open -> opening_auction" in pnl.index and "continuous" in pnl.index
+    final = pd.DataFrame(sim.bot_rows).groupby("bot")["pnl"].last()
+    assert pnl.drop(columns="all_bots").sum().round(0).to_dict() == final.round(0).to_dict()
     assert s["trades"] > 0 and 0 < s["user_market_fill_rate_pct"] <= 100
     for name, acct in sim.x.accounts.items():
         if acct.kind == "user":

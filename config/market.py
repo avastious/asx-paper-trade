@@ -117,8 +117,8 @@ STATE_SAVE_EVERY_SECONDS = 10
 # ---------------------------------------------------------------------------
 SIM_SEED = 7
 SIM_USERS = 40
-SIM_USER_CASH = 2_000_000.0
-SIM_USER_POSITION_NOTIONAL = 200_000.0     # starting shares per stock, so users can sell
+SIM_USER_CASH = 10_000_000.0
+SIM_USER_POSITION_NOTIONAL = 1_000_000.0   # starting shares per stock, so users can sell
 SIM_ORDER_RATE_PER_MIN = {
     "continuous": 1.5, "closing_auction": 1.0, "overnight": 0.25, "pre_open": 0.4,
     "opening_auction": 1.0, "weekend_holiday": 0.08, "halted": 0.2,

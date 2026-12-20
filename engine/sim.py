@@ -20,11 +20,12 @@ Phase 1 fair prices replayed from the cache. No network.
       sigma; limit orders older than SIM_LIMIT_TTL_MINUTES are cancelled.
    Optional synthetic halts (SIM_HALTS) freeze a stock's oracle and set its state to halted.
 3. Results go to reports/output/phase2_sim/ (summary.json, by_state.csv, bots.csv,
-   bot_paths.csv, pnl_inventory.png) and a summary is printed.
+   pnl_by_state.csv, bot_paths.csv, pnl_inventory.png) and a summary is printed.
 """
 import argparse
 import json
 import math
+import shutil
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -255,13 +256,13 @@ class Simulation:
             acct = self.x.accounts[bot.name]
             gross = sum(abs(q) * prices[tk] for tk, q in acct.positions.items() if q)
             net = sum(q * prices[tk] for tk, q in acct.positions.items() if q)
-            util = max((abs(q) / bot.limits[tk] for tk, q in acct.positions.items() if q), default=0.0)
+            use = [abs(acct.positions.get(tk, 0)) / lim for tk, lim in bot.limits.items()]
             self.bot_rows.append({"now": now, "bot": bot.name, "pnl": bot.pnl(prices), "gross_inventory": gross,
-                                  "net_inventory": net, "max_limit_use": util,
-                                  "at_limit_count": sum(abs(q) >= 0.9 * bot.limits[tk]
-                                                        for tk, q in acct.positions.items() if q)})
+                                  "net_inventory": net, "max_limit_use": max(use, default=0.0),
+                                  "mean_limit_use": float(np.mean(use)) if use else 0.0,
+                                  "share_at_limit": float(np.mean([u >= 0.9 for u in use])) if use else 0.0})
 
-    def run(self, verbose: bool = True, snapshot_every: int = 15) -> "Simulation":
+    def run(self, verbose: bool = True, snapshot_every: int = 1) -> "Simulation":
         steps = sorted(self.path["now"].unique())
         step_seconds = (steps[1] - steps[0]).total_seconds() if len(steps) > 1 else 60.0
         groups = {t: g for t, g in self.path.groupby("now")}
@@ -315,10 +316,29 @@ def bots_table(sim: Simulation, bot_paths: pd.DataFrame) -> pd.DataFrame:
             "fill_rate_pct": 100 * sim.bot_filled[bot.name] / max(1, bot.stats["qty_posted"]),
             "max_gross_inventory_aud": p["gross_inventory"].max(),
             "max_limit_use_pct": 100 * p["max_limit_use"].max(),
-            "mean_limit_use_pct": 100 * p["max_limit_use"].mean(),
+            "mean_limit_use_pct": 100 * p["mean_limit_use"].mean(),
+            "stock_time_at_90pct_limit_pct": 100 * p["share_at_limit"].mean(),
             "orders_placed": bot.stats["orders_placed"], "rejects": sum(bot.stats["rejects"].values()),
         })
     return pd.DataFrame(rows).set_index("bot").round(2)
+
+
+def pnl_by_state(samples: pd.DataFrame, bot_paths: pd.DataFrame) -> pd.DataFrame:
+    """Each bot's PnL change per step, summed by the market's (majority) session state.
+    Steps where that state changes (e.g. the 16:11 handover from the held price to the
+    model, or the 10:00 handover from the model to the open print) are their own rows."""
+    st = samples.groupby("now")["state"].agg(lambda s: s.mode().iloc[0])
+    prev = st.shift()
+    label = st.where((st == prev) | prev.isna(), "handover " + prev.fillna("") + " -> " + st)
+    out = {}
+    for bot, g in bot_paths.groupby("bot", sort=False):
+        pnl = g.set_index("now")["pnl"]
+        d = pnl.diff().fillna(pnl.iloc[0])
+        out[bot] = d.groupby(label.reindex(d.index)).sum()
+    table = pd.DataFrame(out).fillna(0.0)
+    table["all_bots"] = table.sum(axis=1)
+    order = [s for s in STATE_ORDER if s in table.index] + sorted(i for i in table.index if i not in STATE_ORDER)
+    return table.loc[order].round(0)
 
 
 def summary_dict(sim: Simulation, samples: pd.DataFrame) -> dict:
@@ -346,14 +366,16 @@ def plot_bots(bot_paths: pd.DataFrame, out: Path) -> None:
     import matplotlib.dates as mdates
     import matplotlib.pyplot as plt
 
-    # Validated categorical palette (dataviz skill, light surface), slots 1-4; ink colours as in oracle/chart.py.
-    colors = ["#257de0", "#f47230", "#2ca37f", "#8b5cf6"]
+    # Validated categorical palette (dataviz skill, light surface), slots 1-4 in order; inks as in oracle/chart.py.
+    colors = ["#257de0", "#f47230", "#00b894", "#f2a600"]
     text, text2 = "#191919", "#666666"
     fig, axes = plt.subplots(2, 1, figsize=(11, 6.5), sharex=True)
     for (name, g), col in zip(bot_paths.groupby("bot", sort=False), colors):
         t = g["now"].dt.tz_convert(SYDNEY)
         axes[0].plot(t, g["pnl"] / 1e3, color=col, linewidth=1.4, label=name)
         axes[1].plot(t, g["net_inventory"] / 1e3, color=col, linewidth=1.2, label=name)
+        axes[0].annotate(name, (t.iloc[-1], g["pnl"].iloc[-1] / 1e3), xytext=(4, 0), textcoords="offset points",
+                         va="center", fontsize=8, color=text)
     axes[0].set_ylabel("PnL, A$ thousand", color=text2)
     axes[1].set_ylabel("net inventory, A$ thousand", color=text2)
     axes[0].set_title("Bot PnL (marked to the oracle) and net inventory, simulated", color=text, loc="left")
@@ -379,12 +401,14 @@ def write_results(sim: Simulation, out_dir: Path = REPORT_DIR) -> dict:
     states = by_state_table(samples)
     bots = bots_table(sim, bot_paths)
     summary = summary_dict(sim, samples)
+    pnl_states = pnl_by_state(samples, bot_paths)
+    pnl_states.to_csv(out_dir / "pnl_by_state.csv")
     states.to_csv(out_dir / "by_state.csv")
     bots.to_csv(out_dir / "bots.csv")
     bot_paths.to_csv(out_dir / "bot_paths.csv", index=False)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     plot_bots(bot_paths, out_dir / "pnl_inventory.png")
-    return {"by_state": states, "bots": bots, "summary": summary}
+    return {"by_state": states, "bots": bots, "pnl_by_state": pnl_states, "summary": summary}
 
 
 def main() -> None:
@@ -407,14 +431,17 @@ def main() -> None:
         path = apply_halts(path)
     days = sorted({sydney_date(t) for t in path["now"].unique()})
     sig = daytime_sigmas(sorted(path["ticker"].unique()), days)
+    store = SIM_DIR / "market"
+    shutil.rmtree(store, ignore_errors=True)   # each run writes a fresh trade log and state
     sim = Simulation(path, lambda tk, d: sig[(tk, d)], seed=args.seed, learning_weight=args.learning_weight,
-                     store=SIM_DIR / "market")
+                     store=store)
     sim.run()
     sim.x.save_state()
     res = write_results(sim, args.out)
     pd.set_option("display.width", 200)
     print("\nby session state\n" + res["by_state"].to_string())
     print("\nbots\n" + res["bots"].to_string())
+    print("\nbot PnL by session state, A$\n" + res["pnl_by_state"].to_string())
     print("\n" + json.dumps(res["summary"], indent=1))
     print(f"\nresults in {args.out}")
 
