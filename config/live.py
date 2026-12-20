@@ -1,0 +1,128 @@
+"""Phase 1 (live fair price) settings: ASX calendar, session times, open schedules,
+live mark times, model grid, staleness rules and service cadence.
+
+Every time here is a local wall-clock time in a named IANA zone. They are turned
+into UTC through zoneinfo in session/state.py; nothing in this file is a UTC offset.
+"""
+from datetime import date, time
+
+from config.universe import ASX_INDEX, ASX_STOCKS
+
+SYDNEY_TZ = "Australia/Sydney"
+NEW_YORK_TZ = "America/New_York"
+
+# Tickers the live service publishes (stocks, plus the index as an extra row).
+LIVE_TICKERS = ASX_STOCKS + [ASX_INDEX]
+
+# ---------------------------------------------------------------------------
+# ASX trading calendar. Weekdays are trading days unless listed here.
+# 2024 to 2026 are checked against the days ^AXJO has bars for (tests/test_session_state.py).
+# 2027 follows the usual ASX rules and should be checked against ASX's published
+# calendar when it is released (in particular Anzac Day 2027, a Sunday, is assumed
+# to have no weekday substitute, as in 2021).
+# ---------------------------------------------------------------------------
+ASX_HOLIDAYS = frozenset({
+    date(2024, 1, 1), date(2024, 1, 26), date(2024, 3, 29), date(2024, 4, 1), date(2024, 4, 25),
+    date(2024, 6, 10), date(2024, 12, 25), date(2024, 12, 26),
+    date(2025, 1, 1), date(2025, 1, 27), date(2025, 4, 18), date(2025, 4, 21), date(2025, 4, 25),
+    date(2025, 6, 9), date(2025, 12, 25), date(2025, 12, 26),
+    date(2026, 1, 1), date(2026, 1, 26), date(2026, 4, 3), date(2026, 4, 6),
+    date(2026, 6, 8), date(2026, 12, 25), date(2026, 12, 28),
+    date(2027, 1, 1), date(2027, 1, 26), date(2027, 3, 26), date(2027, 3, 29),
+    date(2027, 6, 14), date(2027, 12, 27), date(2027, 12, 28),
+})
+# Early close (last business day before Christmas and last business day of the year):
+# the closing auction runs at 14:00 instead of 16:00.
+ASX_EARLY_CLOSE_DAYS = frozenset({
+    date(2024, 12, 24), date(2024, 12, 31),
+    date(2025, 12, 24), date(2025, 12, 31),
+    date(2026, 12, 24), date(2026, 12, 31),
+    date(2027, 12, 24), date(2027, 12, 31),
+})
+CALENDAR_VALID_FROM = date(2024, 1, 1)
+CALENDAR_VALID_TO = date(2027, 12, 31)
+
+# ---------------------------------------------------------------------------
+# Session times (Sydney wall clock).
+# ---------------------------------------------------------------------------
+PRE_OPEN_START = time(7, 0)
+CLOSE_AUCTION_START = time(16, 0)
+ANCHOR_TIME = time(16, 10)          # official close instant; same as Phase 0
+CLOSE_AUCTION_END = time(16, 11)    # overnight starts here
+EARLY_CLOSE_AUCTION_START = time(14, 0)
+EARLY_ANCHOR_TIME = time(14, 10)
+EARLY_CLOSE_AUCTION_END = time(14, 11)
+
+# Opening schedules. Each group is (auction start, continuous start), Sydney wall clock.
+# "single": one opening auction at 09:59 for every ticker.
+# "staggered": the old ASX groups by first letter of the code (nominal 10:00:00,
+#   10:02:15, 10:04:30, 10:06:45, 10:09:00, each with a random +/-15 s end); the
+#   auction window here is nominal -15 s to nominal +15 s.
+OPEN_SCHEDULES = {
+    "single": {"A-Z": (time(9, 59, 0), time(10, 0, 0))},
+    "staggered": {
+        "A-B": (time(9, 59, 45), time(10, 0, 15)),
+        "C-F": (time(10, 2, 0), time(10, 2, 30)),
+        "G-M": (time(10, 4, 15), time(10, 4, 45)),
+        "N-R": (time(10, 6, 30), time(10, 7, 0)),
+        "S-Z": (time(10, 8, 45), time(10, 9, 15)),
+    },
+}
+OPEN_SCHEDULE = "single"
+# The index is computed once every group has opened, so it goes in the last group.
+INDEX_OPEN_GROUP_LETTER = "Z"
+
+# ---------------------------------------------------------------------------
+# Live marks: the instant the live service evaluates each Phase 0 snapshot model.
+# For snapshots on the hour, one minute after, so the hourly bar (and, in the
+# southern summer, the 16:00 New York close) that closes exactly at the hour has
+# printed under the live strict-before rule. 08:01 is the user's decision
+# (CLAUDE.md, Decisions); 22:01 and 07:01 apply the same reasoning. No bar closes
+# between 09:50 and 09:59 Sydney, so those marks are the snapshot times.
+# Snapshot label -> (Sydney wall clock, "prev_evening" | "target_morning").
+# ---------------------------------------------------------------------------
+LIVE_MARKS = {
+    "22:00": (time(22, 1), "prev_evening"),
+    "07:00": (time(7, 1), "target_morning"),
+    "08:00": (time(8, 1), "target_morning"),
+    "09:50": (time(9, 50), "target_morning"),
+    "09:59": (time(9, 59), "target_morning"),
+}
+
+# ---------------------------------------------------------------------------
+# Model. Phase 1 alpha grid, fixed in advance (user decision): 0.01 to 10000,
+# log-spaced in half decades. Phase 0 keeps its own grid in config/universe.py.
+# ---------------------------------------------------------------------------
+LIVE_RIDGE_ALPHAS = tuple(10.0 ** (k / 2) for k in range(-4, 9))  # 0.01, 0.0316, ..., 10000
+
+# ---------------------------------------------------------------------------
+# Data latency and staleness.
+# ---------------------------------------------------------------------------
+# Free (Yahoo) ASX prices are delayed about 20 minutes; daytime output is labelled delayed.
+ASX_FREE_DELAY_MINUTES = 20
+# A driver is flagged stale when its market should be open and its last closed
+# bar is older than this.
+DRIVER_STALE_AFTER_MINUTES = 90
+# A live ASX quote is flagged stale when older than this (on top of the feed delay).
+QUOTE_STALE_AFTER_MINUTES = 45
+
+# Futures and FX: closed from Friday 17:00 to Sunday 18:00 New York and in the
+# daily 17:00-18:00 New York break. US listings: 09:30-16:00 New York on weekdays
+# (US holidays are not modelled, so a US holiday shows the listing as stale).
+FUTURES_DAILY_BREAK = (time(17, 0), time(18, 0))
+US_EQUITY_OPEN = time(9, 30)
+US_EQUITY_CLOSE = time(16, 0)
+
+# ---------------------------------------------------------------------------
+# Publisher service cadence.
+# ---------------------------------------------------------------------------
+SERVICE_TICK_SECONDS = 60
+DRIVER_FETCH_EVERY_MINUTES = 10
+QUOTE_FETCH_EVERY_MINUTES = 5
+HISTORY_EVERY_MINUTES = 5
+# Grace after a bar boundary (:00 / :30) before fetching drivers, so Yahoo has the closed bar.
+BAR_FETCH_GRACE_SECONDS = 30
+# Fetch the final daily bars (official close) this long after the anchor, then refit.
+FINAL_DAILY_FETCH_AFTER_MINUTES = 30
+HTTP_HOST = "127.0.0.1"
+HTTP_PORT = 8765
