@@ -204,6 +204,7 @@ def build_charts(store: Path, out_dir: Path, opens, start: date | None = None, e
     targets = sorted(t for t in table["target_session"].unique()
                      if (start is None or t >= start) and (end is None or t <= end))
     out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     pngs = []
     for target in targets:
         night = history[history["target_session"] == target]

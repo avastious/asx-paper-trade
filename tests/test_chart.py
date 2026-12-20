@@ -29,6 +29,7 @@ def store(tmp_path):
     hist = tmp_path / "history"
     hist.mkdir()
     evening = [rec(syd("2026-12-14", "18:00"), tk, 100.2, 99.9, 100.5) for tk in ["AAA.AX", "BBB.AX"]]
+    evening += [rec(syd("2026-12-14", "22:01"), tk, 100.3, 99.5, 101.0, mark="22:00") for tk in ["AAA.AX", "BBB.AX"]]
     morning = [
         rec(syd("2026-12-15", "08:01"), "AAA.AX", 101.0, 100.0, 102.0, mark="08:00"),
         rec(syd("2026-12-15", "08:01"), "BBB.AX", 50.0, 49.5, 50.5, mark="08:00"),
@@ -45,7 +46,7 @@ def store(tmp_path):
 def test_load_history_is_utc_and_sorted(store):
     h = load_history(store)
     assert str(h["now"].dt.tz) == "UTC" and h["now"].is_monotonic_increasing
-    assert len(h) == 7
+    assert len(h) == 9
 
 
 def test_morning_table_scores_marks_against_the_real_open(store):
@@ -56,6 +57,12 @@ def test_morning_table_scores_marks_against_the_real_open(store):
     assert bool(t.loc["BBB.AX", "inside_0959"]) is False   # 51.0 above the 50.5 band top
     assert t.loc["BBB.AX", "err_bps_0800"] == pytest.approx(1e4 * np.log(51.0 / 50.0))
     assert t.loc["AAA.AX", "prev_close_err_bps"] == pytest.approx(1e4 * np.log(101.5 / 100.0))
+
+
+def test_incomplete_night_is_not_charted(store, tmp_path):
+    (store / "history" / "2026-12-14.jsonl").unlink()  # no 22:00 mark left
+    assert build_charts(store, tmp_path / "charts", {}) == []
+    assert (tmp_path / "charts" / "index.html").exists()
 
 
 def test_build_charts_writes_png_and_index(store, tmp_path):
