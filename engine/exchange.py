@@ -165,7 +165,7 @@ class Exchange:
         self.books = {tk: _Book() for tk in self.tickers}
         self.accounts: dict[str, Account] = {}
         self.open_orders: dict[int, Order] = {}
-        self.open_by_account: dict[str, set] = {}
+        self.open_by_account: dict[str, dict[str, set]] = {}   # account -> ticker -> order ids
         self.recent: OrderedDict[int, Order] = OrderedDict()
         self.refs: dict[str, dict] = {}
         self._trades: deque = deque(maxlen=keep_trades)
@@ -187,14 +187,17 @@ class Exchange:
         acct = Account(account_id, kind, round(cash * UNITS_PER_DOLLAR), dict(positions or {}),
                        dict(position_limits or {}))
         self.accounts[account_id] = acct
-        self.open_by_account[account_id] = set()
+        self.open_by_account[account_id] = {}
         return acct
 
     def _open_of(self, account_id: str, ticker: str | None = None, side: str | None = None):
-        for oid in self.open_by_account[account_id]:
-            o = self.open_orders[oid]
-            if (ticker is None or o.ticker == ticker) and (side is None or o.side == side):
-                yield o
+        by_ticker = self.open_by_account[account_id]
+        sets = [by_ticker.get(ticker, ())] if ticker is not None else list(by_ticker.values())
+        for ids in sets:
+            for oid in ids:
+                o = self.open_orders[oid]
+                if side is None or o.side == side:
+                    yield o
 
     def _available_cash_units(self, acct: Account) -> int:
         reserved = sum(o.remaining * o.price_units for o in self._open_of(acct.id, side="buy"))
@@ -238,6 +241,10 @@ class Exchange:
                         self._close(o, "cancelled", "outside_price_band")
                         cancelled.append(o)
         return cancelled
+
+    def clear_reference(self, ticker: str) -> None:
+        """Remove the reference (stale oracle): no new orders until a fresh one arrives."""
+        self.refs.pop(ticker, None)
 
     def reference(self, ticker: str) -> dict | None:
         r = self.refs.get(ticker)
@@ -367,7 +374,7 @@ class Exchange:
             o.status = "partial" if trades else "open"
             self.books[ticker].add(o)
             self.open_orders[o.id] = o
-            self.open_by_account[account_id].add(o.id)
+            self.open_by_account[account_id].setdefault(ticker, set()).add(o.id)
         return OrderResult(ok=True, order=o, trades=trades)
 
     def _match(self, o: Order, now: pd.Timestamp) -> list[Trade]:
@@ -419,7 +426,7 @@ class Exchange:
     def _close(self, o: Order, status: str, reason: str | None) -> None:
         self.books[o.ticker].remove(o)
         self.open_orders.pop(o.id, None)
-        self.open_by_account[o.account].discard(o.id)
+        self.open_by_account[o.account].get(o.ticker, set()).discard(o.id)
         o.status, o.reason = status, reason
         self._remember(o)
 
@@ -488,12 +495,12 @@ class Exchange:
         for a in d["accounts"]:
             x.accounts[a["id"]] = Account(a["id"], a["kind"], a["cash_units"], dict(a["positions"]),
                                           dict(a["position_limits"]))
-            x.open_by_account[a["id"]] = set()
+            x.open_by_account[a["id"]] = {}
         for tk, r in d["refs"].items():
             x.refs[tk] = {**r, "as_of": to_utc(pd.Timestamp(r["as_of"]))}
         for od in d["open_orders"]:   # in id order, so time priority is kept
             o = Order.from_dict(od)
             x.books[o.ticker].add(o)
             x.open_orders[o.id] = o
-            x.open_by_account[o.account].add(o.id)
+            x.open_by_account[o.account].setdefault(o.ticker, set()).add(o.id)
         return x

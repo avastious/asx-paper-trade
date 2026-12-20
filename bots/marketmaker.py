@@ -25,8 +25,13 @@ class MarketMakerBot:
         self.tickers = [tk for tk in tickers if tk in fair0]
         self.learning_weight = float(learning_weight)
         self.schedule = schedule
-        self.limits = {tk: int(params.inventory_limit_notional / fair0[tk]) for tk in self.tickers}
-        exchange.open_account(params.name, kind="bot", position_limits=self.limits)
+        existing = exchange.accounts.get(params.name)
+        if existing is not None:   # reloaded exchange state: keep the account and its limits
+            self.limits = {tk: existing.position_limits[tk] for tk in tickers if tk in existing.position_limits}
+            self.tickers = list(self.limits)
+        else:
+            self.limits = {tk: int(params.inventory_limit_notional / fair0[tk]) for tk in self.tickers}
+            exchange.open_account(params.name, kind="bot", position_limits=self.limits)
         self.last: dict[str, tuple] = {}
         self.stats = {"orders_placed": 0, "qty_posted": 0, "cancels": 0, "rejects": Counter()}
 

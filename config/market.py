@@ -102,3 +102,34 @@ BOT_REFRESH_TICKS = 1
 LEARNING_WEIGHT = 0.0
 LEARNING_HALFLIFE_MINUTES = 30.0
 LEARNING_FLOW_NORM_NOTIONAL = 250_000.0
+
+# ---------------------------------------------------------------------------
+# Local market service (engine/service.py): localhost only, next to the Phase 1
+# service on 8765. It reads the Phase 1 oracle from MARKET_ORACLE_FILE.
+# ---------------------------------------------------------------------------
+MARKET_HTTP_HOST = "127.0.0.1"
+MARKET_HTTP_PORT = 8766
+ORACLE_STALE_SECONDS = 180          # older oracle output: bots pull quotes, new orders are refused
+STATE_SAVE_EVERY_SECONDS = 10
+
+# ---------------------------------------------------------------------------
+# Simulation (engine/sim.py): synthetic users. Rates are orders per minute per stock.
+# ---------------------------------------------------------------------------
+SIM_SEED = 7
+SIM_USERS = 40
+SIM_USER_CASH = 2_000_000.0
+SIM_USER_POSITION_NOTIONAL = 200_000.0     # starting shares per stock, so users can sell
+SIM_ORDER_RATE_PER_MIN = {
+    "continuous": 1.5, "closing_auction": 1.0, "overnight": 0.25, "pre_open": 0.4,
+    "opening_auction": 1.0, "weekend_holiday": 0.08, "halted": 0.2,
+}
+SIM_MARKET_ORDER_PROB = 0.35
+SIM_ORDER_NOTIONAL_MEDIAN = 8_000.0
+SIM_ORDER_NOTIONAL_SIGMA = 1.0             # lognormal
+SIM_LIMIT_OFFSET_SIGMAS = 1.0              # limit price = ref * exp(N(0, this * sigma))
+SIM_LIMIT_TTL_MINUTES = 30
+SIM_ARB_PROB = 0.5
+SIM_ARB_EDGE_BPS = 2.0
+SIM_ARB_MAX_NOTIONAL = 200_000.0
+# Synthetic halts: (ticker, Sydney date, start, end) in Sydney wall-clock time.
+SIM_HALTS = [("BHP.AX", "2026-12-10", time(11, 0), time(13, 0))]
