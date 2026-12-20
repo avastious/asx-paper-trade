@@ -37,7 +37,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from config.market import PRICE_BAND_MIN_BPS, PRICE_BAND_SIGMAS
+from config.market import LEARNING_HALFLIFE_MINUTES, PRICE_BAND_MIN_BPS, PRICE_BAND_SIGMAS
 from engine.ticks import _units_on_tick, from_units, to_units
 from session.state import SYDNEY, to_utc
 
@@ -156,7 +156,8 @@ class _Book:
 
 class Exchange:
     def __init__(self, tickers, band_sigmas: float = PRICE_BAND_SIGMAS, band_min_bps: float = PRICE_BAND_MIN_BPS,
-                 store: Path | None = None, keep_trades: int = 200_000):
+                 store: Path | None = None, keep_trades: int = 200_000,
+                 flow_halflife_minutes: float = LEARNING_HALFLIFE_MINUTES):
         self.tickers = list(tickers)
         self.band_sigmas = float(band_sigmas)
         self.band_min_bps = float(band_min_bps)
@@ -171,6 +172,9 @@ class Exchange:
         self.next_order_id = 1
         self.next_trade_id = 1
         self.trade_listeners = []   # callables(trade, exchange)
+        # Net user flow per stock (signed notional of user fills, buys +), decayed exponentially.
+        self.flow_halflife = pd.Timedelta(minutes=flow_halflife_minutes)
+        self._flow: dict[str, tuple[float, pd.Timestamp]] = {}
 
     # --- accounts ---------------------------------------------------------------------
 
@@ -198,6 +202,10 @@ class Exchange:
 
     def _available_shares(self, acct: Account, ticker: str) -> int:
         return acct.positions.get(ticker, 0) - sum(o.remaining for o in self._open_of(acct.id, ticker, "sell"))
+
+    def orders_of(self, account_id: str, ticker: str | None = None, side: str | None = None) -> list[Order]:
+        """Open orders of an account, oldest first."""
+        return sorted(self._open_of(account_id, ticker, side), key=lambda o: o.id)
 
     def account_view(self, account_id: str) -> dict:
         acct = self.accounts[account_id]
@@ -430,8 +438,20 @@ class Exchange:
 
     # --- trade log and persistence ------------------------------------------------------------
 
+    def user_flow(self, ticker: str, now) -> float:
+        """Net user buying (+) or selling (-) in AUD, decayed with the flow half-life to `now`."""
+        value, as_of = self._flow.get(ticker, (0.0, None))
+        if as_of is None:
+            return 0.0
+        dt = max(to_utc(now) - as_of, pd.Timedelta(0))
+        return value * 0.5 ** (dt / self.flow_halflife)
+
     def _record_trade(self, tr: Trade) -> None:
         self._trades.append(tr)
+        signed = (tr.price * tr.qty) * ((self.accounts[tr.buyer].kind == "user")
+                                        - (self.accounts[tr.seller].kind == "user"))
+        if signed:
+            self._flow[tr.ticker] = (self.user_flow(tr.ticker, tr.ts) + signed, tr.ts)
         for fn in self.trade_listeners:
             fn(tr, self)
         if self.store is not None:

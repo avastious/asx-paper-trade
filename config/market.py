@@ -3,6 +3,8 @@
 Every time here is a local wall-clock time in a named IANA zone (converted through
 zoneinfo); nothing in this file is a UTC offset.
 """
+from datetime import time
+
 from config.universe import ASX_STOCKS
 
 # Tradable tickers: the 15 stocks. ^AXJO stays an oracle row only (an index is not traded).
@@ -33,3 +35,70 @@ PRICE_BAND_MIN_BPS = 25.0
 # Paper accounts. Users: cash and shares, no margin, no short selling.
 # ---------------------------------------------------------------------------
 USER_STARTING_CASH = 100_000.0
+
+# ---------------------------------------------------------------------------
+# Oracle uncertainty (engine/reference.py). sigma is a one-sigma log uncertainty.
+# - Overnight / pre-open / opening auction / weekend: from the Phase 1 80% band,
+#   sigma = (ln band_hi - ln band_lo) / (2 * 1.2816).
+# - Continuous / closing auction (oracle = ~20-minute delayed ASX price, no band):
+#   the trailing daily volatility scaled to the feed delay,
+#   sigma = std(daily log returns, last DAYTIME_VOL_LOOKBACK_DAYS before today)
+#           * sqrt(ASX_FREE_DELAY_MINUTES / CONTINUOUS_SESSION_MINUTES).
+# - Halted (frozen price): the daytime sigma times HALT_SIGMA_MULT.
+# ---------------------------------------------------------------------------
+DAYTIME_VOL_LOOKBACK_DAYS = 60
+CONTINUOUS_SESSION_MINUTES = 360      # 10:00 to 16:00 Sydney
+HALT_SIGMA_MULT = 3.0
+SIGMA_FLOOR_BPS = 5.0
+
+# ---------------------------------------------------------------------------
+# Bots (bots/avellaneda.py). Prices are measured relative to the fair price F and
+# inventory relative to the bot's limit, so the Avellaneda-Stoikov reservation price
+#   p_res = F - q * gamma * sigma^2 * tau
+# is applied as p_res / F = 1 - (q / Q) * gamma * sigma^2 * tau (gamma dimensionless,
+# sigma the one-sigma relative uncertainty, tau = 1: sigma already describes the
+# horizon to the next price discovery). Half-spread (relative):
+#   delta = (delta_min + kappa * sigma) * state spread_mult
+# Level k (0-based) sits at centre * (1 -+ delta * (1 + k * level_spacing)); bids round
+# down and asks round up to the ASX step. Size of level k:
+#   size_notional / F * depth_growth^k * state size_mult * min(1, sigma_ref / sigma)
+# Inventory limit Q (shares) = inventory_limit_notional / F at start, enforced by the
+# bot (total bids <= Q - q, total asks <= Q + q) and by the exchange.
+# ---------------------------------------------------------------------------
+BOTS = [
+    {"name": "mm_core", "gamma": 30.0, "delta_min_bps": 3.0, "kappa": 0.25, "levels": 3, "level_spacing": 0.5,
+     "size_notional": 25_000.0, "depth_growth": 1.5, "inventory_limit_notional": 400_000.0, "sigma_ref_bps": 30.0},
+    {"name": "mm_deep", "gamma": 15.0, "delta_min_bps": 6.0, "kappa": 0.5, "levels": 5, "level_spacing": 0.6,
+     "size_notional": 50_000.0, "depth_growth": 1.3, "inventory_limit_notional": 1_000_000.0, "sigma_ref_bps": 30.0},
+    {"name": "mm_skew", "gamma": 80.0, "delta_min_bps": 4.0, "kappa": 0.3, "levels": 3, "level_spacing": 0.5,
+     "size_notional": 15_000.0, "depth_growth": 1.5, "inventory_limit_notional": 150_000.0, "sigma_ref_bps": 30.0},
+    {"name": "mm_wide", "gamma": 10.0, "delta_min_bps": 12.0, "kappa": 1.0, "levels": 4, "level_spacing": 0.5,
+     "size_notional": 100_000.0, "depth_growth": 1.2, "inventory_limit_notional": 2_000_000.0, "sigma_ref_bps": 30.0},
+]
+
+# Session state -> spread and size multipliers (plan's table). Overnight spreads grow
+# through sigma itself. Pre-open narrows linearly from PRE_OPEN_NARROW_FROM (Sydney) to
+# the opening-auction values at the auction start.
+STATE_PARAMS = {
+    "continuous": {"spread_mult": 1.0, "size_mult": 1.0},        # tight
+    "closing_auction": {"spread_mult": 1.5, "size_mult": 0.6},   # wider
+    "overnight": {"spread_mult": 1.0, "size_mult": 0.8},         # spread grows with uncertainty
+    "pre_open": {"spread_mult": 1.25, "size_mult": 0.8},         # narrowing from 09:40
+    "opening_auction": {"spread_mult": 1.1, "size_mult": 0.8},   # keep quoting
+    "weekend_holiday": {"spread_mult": 2.0, "size_mult": 0.3},   # wide, thin
+    "halted": {"spread_mult": 4.0, "size_mult": 0.15},           # very wide, small
+}
+PRE_OPEN_NARROW_FROM = time(9, 40)
+
+# Refresh: every BOT_REFRESH_SECONDS, or sooner when the fair price moves by more than
+# BOT_REFRESH_TICKS price steps.
+BOT_REFRESH_SECONDS = 1.0
+BOT_REFRESH_TICKS = 1
+
+# Learning from users (user decision, pegged vs learning): the centre moves by
+#   LEARNING_WEIGHT * sigma * tanh(net user flow / LEARNING_FLOW_NORM_NOTIONAL) * F,
+# where net user flow is the signed notional of user fills (buys +), decayed with
+# half-life LEARNING_HALFLIFE_MINUTES. 0 = pegged to the fair price (default).
+LEARNING_WEIGHT = 0.0
+LEARNING_HALFLIFE_MINUTES = 30.0
+LEARNING_FLOW_NORM_NOTIONAL = 250_000.0
