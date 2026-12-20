@@ -30,8 +30,9 @@ equals the sum of deposits exactly.
 import math
 
 from config.perps import (
-    DEFAULT_LEVERAGE, HANDOVER_SECONDS, INSURANCE_ACCOUNT, INSURANCE_SEED_CASH, LEVERAGE_SETTING_MAX, MAKER_FEE_BPS,
-    TAKER_FEE_BPS,
+    BACKSTOP_FRACTION, DEFAULT_LEVERAGE, HANDOVER_SECONDS, INSURANCE_ACCOUNT, INSURANCE_SEED_CASH,
+    INSURANCE_UNWIND_MAX_NOTIONAL, LEVERAGE_SETTING_MAX, LIQ_TARGET_BUFFER, MAKER_FEE_BPS,
+    MARK_MAX_MOVE_BPS_PER_SECOND, TAKER_FEE_BPS,
 )
 from engine.exchange import UNITS_PER_DOLLAR, Account, Exchange, Order
 from engine.funding import FundingClock, funding_payments, premium
@@ -47,9 +48,11 @@ class PerpExchange(Exchange):
     kinds = ("bot", "margin", "insurance")
 
     def __init__(self, tickers, store=None, insurance_cash: float = INSURANCE_SEED_CASH,
-                 handover_seconds: float = HANDOVER_SECONDS, **kwargs):
+                 handover_seconds: float = HANDOVER_SECONDS,
+                 mark_max_move_bps_per_second: float = MARK_MAX_MOVE_BPS_PER_SECOND, **kwargs):
         super().__init__(tickers, store=store, **kwargs)
         self.handover_seconds = float(handover_seconds)
+        self.mark_max_move = float(mark_max_move_bps_per_second)
         MarkTracker(handover_seconds=self.handover_seconds)       # validates the range
         self.oracle: dict[str, dict] = {}              # ticker -> price, sigma, state, source, as_of, stale
         self.marks: dict[str, float] = {}              # ticker -> current mark (engine/mark.py)
@@ -57,6 +60,8 @@ class PerpExchange(Exchange):
         self.last_price: dict[str, float] = {}         # ticker -> last trade price
         self.funding = FundingClock()
         self.funding_log: list[dict] = []
+        self.liquidation_log: list[dict] = []          # one row per liquidation event
+        self.adl_log: list[dict] = []                  # one row per ADL fill
         self.entry: dict[str, dict[str, float]] = {}   # account -> ticker -> average entry price
         self.lev: dict[str, dict[str, int]] = {}       # account -> ticker -> leverage setting
         self.isolated: dict[str, tuple[str, str]] = {} # sub-account -> (parent, ticker)
@@ -136,7 +141,8 @@ class PerpExchange(Exchange):
                 continue
             tr = self.trackers.get(tk)
             if tr is None:
-                tr = self.trackers[tk] = MarkTracker(handover_seconds=self.handover_seconds)
+                tr = self.trackers[tk] = MarkTracker(handover_seconds=self.handover_seconds,
+                                                     max_move_bps_per_second=self.mark_max_move)
             r = self.refs[tk]
             m = tr.update(now, o["price"], r["band_lo"], r["band_hi"], self.best_bid(tk), self.best_ask(tk),
                           self.last_price.get(tk), o["source"])
@@ -148,8 +154,142 @@ class PerpExchange(Exchange):
         self.run_liquidations(now)
         self.sweep_isolated()
 
-    def run_liquidations(self, now) -> None:   # the liquidation engine (milestone C3)
-        return None
+    # --- liquidations, insurance fund, ADL ------------------------------------------------------
+
+    def run_liquidations(self, now) -> None:
+        """Unwind the fund's positions, liquidate accounts below maintenance (value at the
+        mark), then deleverage the fund if its own value has gone negative."""
+        now = to_utc(now)
+        self._unwind_insurance(now)
+        for acct_id in self.margin_accounts():
+            held = [tk for tk, q in self.accounts[acct_id].positions.items() if q]
+            if not held or any(self.liquidations_paused(tk, now) for tk in held):
+                continue
+            value, mm = self.value(acct_id), self.maintenance(acct_id)
+            if value < mm:
+                self._liquidate(acct_id, now, value, mm)
+        ins = self.accounts[INSURANCE_ACCOUNT]
+        held = [tk for tk, q in ins.positions.items() if q]
+        if held and self.value(INSURANCE_ACCOUNT) < 0 and not any(self.oracle[tk]["stale"] for tk in held):
+            deficit = self._adl(INSURANCE_ACCOUNT, now)
+            self.liquidation_log.append(self._event(INSURANCE_ACCOUNT, now, "adl", None, None, held, 0, 0.0, deficit))
+
+    def _event(self, acct_id, now, kind, value, mm, tickers, qty, notional, deficit=0.0) -> dict:
+        st = {self.oracle[tk]["state"] for tk in tickers}
+        return {"time": now.isoformat(), "account": acct_id, "kind": kind, "tickers": sorted(tickers),
+                "state": st.pop() if len(st) == 1 else ",".join(sorted(st)), "value_before": value,
+                "maintenance_before": mm, "qty_closed": qty, "notional_closed": notional, "deficit": deficit,
+                "value_after": self.value(acct_id) if acct_id in self.accounts else None}
+
+    def _liquidate(self, acct_id: str, now, value: float, mm: float) -> None:
+        acct = self.accounts[acct_id]
+        held = [tk for tk, q in acct.positions.items() if q]
+        self.cancel_all(acct_id)
+        if value <= BACKSTOP_FRACTION * mm:
+            self._backstop(acct_id, now, value, mm, held)
+            return
+        closed_qty, closed_notional, short_fill = 0, 0.0, False
+        for tk in sorted(held, key=lambda t: -abs(acct.positions[t]) * self._price_for(t)):
+            v, m = self.value(acct_id), self.maintenance(acct_id)
+            if v >= (1 + LIQ_TARGET_BUFFER) * m:
+                break
+            q = acct.positions[tk]
+            mark, mmr = self._price_for(tk), maintenance_rate(self.state_of(tk))
+            want = min(abs(q), math.ceil((m - v / (1 + LIQ_TARGET_BUFFER)) / (mark * mmr)))
+            if want <= 0:
+                continue
+            r = self.place(acct_id, tk, "sell" if q > 0 else "buy", want, now, order_type="market",
+                           tag="liquidation", reduce_only=True)
+            filled = sum(t.qty for t in r.trades) if r.ok else 0
+            closed_qty += filled
+            closed_notional += sum(t.qty * t.price for t in r.trades) if r.ok else 0.0
+            short_fill |= filled < want
+        if self.value(acct_id) < self.maintenance(acct_id) and short_fill:
+            rest = [tk for tk, q in acct.positions.items() if q]
+            self._backstop(acct_id, now, value, mm, rest, pre_closed=(closed_qty, closed_notional))
+            return
+        kind = "partial" if any(acct.positions.values()) else "full"
+        self.liquidation_log.append(self._event(acct_id, now, kind, value, mm, held, closed_qty, closed_notional))
+
+    def _backstop(self, acct_id: str, now, value: float, mm: float, tickers, pre_closed=(0, 0.0)) -> None:
+        """The insurance fund takes the positions over at the mark; it keeps any margin left
+        and pays any deficit. If it cannot pay the deficit, ADL instead."""
+        acct = self.accounts[acct_id]
+        held = {tk: q for tk, q in acct.positions.items() if q}
+        at_mark = {tk: round(q * self._price_for(tk) * UNITS_PER_DOLLAR) for tk, q in held.items()}
+        equity_units = acct.cash_units + sum(at_mark.values())
+        deficit = max(0, -equity_units)
+        notional = sum(abs(v) for v in at_mark.values()) / UNITS_PER_DOLLAR
+        qty = sum(abs(q) for q in held.values())
+        if deficit > 0 and self.value(INSURANCE_ACCOUNT) * UNITS_PER_DOLLAR < deficit:
+            d = self._adl(acct_id, now)
+            self.liquidation_log.append(self._event(acct_id, now, "adl", value, mm, tickers, pre_closed[0] + qty,
+                                                    pre_closed[1] + notional, d))
+            return
+        for tk, q in held.items():
+            self._transfer_position(acct_id, INSURANCE_ACCOUNT, tk, q, at_mark[tk])
+        # whatever is left (margin kept by the fund, or the deficit it pays) settles the account at zero
+        self._move_cash(acct_id, INSURANCE_ACCOUNT, acct.cash_units)
+        self.liquidation_log.append(self._event(acct_id, now, "backstop", value, mm, tickers, pre_closed[0] + qty,
+                                                pre_closed[1] + notional, deficit / UNITS_PER_DOLLAR))
+
+    def _adl_rank(self, ticker: str, side_sign: int, exclude: str) -> list[str]:
+        """Accounts holding the opposite side of `ticker` (sign -side_sign), best ADL candidates
+        first: unrealised PnL % x leverage (house bots count as 1x)."""
+        rows = []
+        for a in self.accounts.values():
+            q = a.positions.get(ticker, 0)
+            if a.id in (exclude, INSURANCE_ACCOUNT) or q == 0 or (q > 0) == (side_sign > 0):
+                continue
+            mark, entry = self._price_for(ticker), self.entry_price(a.id, ticker) or self._price_for(ticker)
+            pnl_pct = (mark - entry) / entry * (1 if q > 0 else -1)
+            if a.kind == "bot":
+                lev = 1.0
+            else:
+                v = self.value(a.id)
+                gross = sum(abs(qq) * self._price_for(t) for t, qq in a.positions.items() if qq)
+                lev = gross / v if v > 0 else 1e6
+            rows.append((-(pnl_pct * lev), -abs(q), a.id))
+        return [r[2] for r in sorted(rows)]
+
+    def _adl(self, acct_id: str, now) -> float:
+        """Close every position of `acct_id` against the opposite side at its bankruptcy
+        price (where its value is exactly zero). Returns the deficit borne (A$)."""
+        acct = self.accounts[acct_id]
+        held = {tk: q for tk, q in acct.positions.items() if q}
+        at_mark = {tk: round(q * self._price_for(tk) * UNITS_PER_DOLLAR) for tk, q in held.items()}
+        equity_units = acct.cash_units + sum(at_mark.values())
+        deficit = max(0, -equity_units)
+        gross = sum(abs(v) for v in at_mark.values())
+        shares, given = {}, 0
+        for i, tk in enumerate(sorted(held)):
+            d = deficit - given if i == len(held) - 1 else (deficit * abs(at_mark[tk])) // gross if gross else 0
+            shares[tk], given = d, given + d
+        for tk, q in held.items():
+            amount = at_mark[tk] + shares[tk]       # what the bankrupt account receives for the whole position
+            remaining, paid = abs(q), 0
+            sign = 1 if q > 0 else -1
+            for cp in self._adl_rank(tk, sign, acct_id):
+                if remaining == 0:
+                    break
+                take = min(remaining, abs(self.accounts[cp].positions[tk]))
+                cash = amount - paid if take == remaining else round(amount * take / abs(q))
+                self._transfer_position(acct_id, cp, tk, sign * take, cash)
+                self.adl_log.append({"time": now.isoformat(), "bankrupt": acct_id, "counterparty": cp, "ticker": tk,
+                                     "qty": take, "price": abs(cash) / take / UNITS_PER_DOLLAR,
+                                     "mark": self._price_for(tk), "state": self.oracle[tk]["state"]})
+                remaining -= take
+                paid += cash
+        return deficit / UNITS_PER_DOLLAR
+
+    def _unwind_insurance(self, now) -> None:
+        ins = self.accounts[INSURANCE_ACCOUNT]
+        for tk, q in list(ins.positions.items()):
+            if q == 0 or tk not in self.refs or self.liquidations_paused(tk, now):
+                continue
+            qty = min(abs(q), max(1, int(INSURANCE_UNWIND_MAX_NOTIONAL / self._price_for(tk))))
+            self.place(INSURANCE_ACCOUNT, tk, "sell" if q > 0 else "buy", qty, now, order_type="market",
+                       tag="insurance_unwind")
 
     def _settle_funding(self, hour) -> None:
         ins = self.accounts[INSURANCE_ACCOUNT]
