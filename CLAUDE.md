@@ -56,4 +56,4 @@ Python 3.12 (pinned in `.python-version`). Dependencies are pinned in `pyproject
 
 ## Git
 
-Git on this PC may have no `user.name`/`user.email`. Never set them yourself. If a commit fails, tell the user.
+Remote: `origin` = https://github.com/avastious/asx-paper-trade (branch `main`). The git identity is set globally by the user's choice; don't change it. If a commit or push fails, tell the user.
