@@ -44,6 +44,7 @@ from session.state import SYDNEY, to_utc
 SIDES = ("buy", "sell")
 TYPES = ("limit", "market")
 KINDS = ("user", "bot")
+USER_FLOW_KINDS = ("user", "margin")   # whose fills count as user flow for the bots' learning signal
 UNITS_PER_DOLLAR = 1000
 RECENT_CLOSED = 20_000
 
@@ -155,6 +156,8 @@ class _Book:
 
 
 class Exchange:
+    kinds = KINDS          # account kinds this exchange accepts (engine/perps.py adds its own)
+
     def __init__(self, tickers, band_sigmas: float = PRICE_BAND_SIGMAS, band_min_bps: float = PRICE_BAND_MIN_BPS,
                  store: Path | None = None, keep_trades: int = 200_000,
                  flow_halflife_minutes: float = LEARNING_HALFLIFE_MINUTES):
@@ -180,8 +183,8 @@ class Exchange:
 
     def open_account(self, account_id: str, kind: str = "user", cash: float = 0.0, positions=None,
                      position_limits=None) -> Account:
-        if kind not in KINDS:
-            raise ValueError(f"kind must be one of {KINDS}")
+        if kind not in self.kinds:
+            raise ValueError(f"kind must be one of {self.kinds}")
         if account_id in self.accounts:
             raise ValueError(f"account {account_id!r} exists")
         acct = Account(account_id, kind, round(cash * UNITS_PER_DOLLAR), dict(positions or {}),
@@ -310,7 +313,7 @@ class Exchange:
         return cost
 
     def place(self, account_id: str, ticker: str, side: str, qty, now, order_type: str = "limit",
-              price: float | None = None, tag: str | None = None) -> OrderResult:
+              price: float | None = None, tag: str | None = None, reduce_only: bool = False) -> OrderResult:
         now = to_utc(now)
         acct = self.accounts.get(account_id)
         if acct is None:
@@ -341,24 +344,9 @@ class Exchange:
         if units is not None and not self._in_band(ticker, units):
             return self._reject("outside_price_band")
 
-        if acct.kind == "user":
-            if side == "buy":
-                need = units * qty if units is not None else self._sweep_cost_units(account_id, ticker, side, qty)
-                if need > self._available_cash_units(acct):
-                    return self._reject("insufficient_cash")
-            elif qty > self._available_shares(acct, ticker):
-                return self._reject("insufficient_position")
-        else:
-            limit = acct.position_limits.get(ticker, 0)
-            pos = acct.positions.get(ticker, 0)
-            if side == "buy":
-                worst = pos + sum(o.remaining for o in self._open_of(account_id, ticker, "buy")) + qty
-                if worst > limit:
-                    return self._reject("position_limit")
-            else:
-                worst = pos - sum(o.remaining for o in self._open_of(account_id, ticker, "sell")) - qty
-                if worst < -limit:
-                    return self._reject("position_limit")
+        reason = self._risk_check(acct, ticker, side, qty, units, order_type, reduce_only)
+        if reason is not None:
+            return self._reject(reason)
 
         o = Order(id=self.next_order_id, account=account_id, ticker=ticker, side=side, type=order_type,
                   price_units=units, qty=qty, remaining=qty, created=now, tag=tag)
@@ -376,6 +364,30 @@ class Exchange:
             self.open_orders[o.id] = o
             self.open_by_account[account_id].setdefault(ticker, set()).add(o.id)
         return OrderResult(ok=True, order=o, trades=trades)
+
+    def _risk_check(self, acct: Account, ticker: str, side: str, qty: int, units: int | None, order_type: str,
+                    reduce_only: bool = False) -> str | None:
+        """Reject reason for a new order, or None. Users: cash and shares. Bots: position limit."""
+        account_id = acct.id
+        if acct.kind == "user":
+            if side == "buy":
+                need = units * qty if units is not None else self._sweep_cost_units(account_id, ticker, side, qty)
+                if need > self._available_cash_units(acct):
+                    return "insufficient_cash"
+            elif qty > self._available_shares(acct, ticker):
+                return "insufficient_position"
+            return None
+        limit = acct.position_limits.get(ticker, 0)
+        pos = acct.positions.get(ticker, 0)
+        if side == "buy":
+            worst = pos + sum(o.remaining for o in self._open_of(account_id, ticker, "buy")) + qty
+            if worst > limit:
+                return "position_limit"
+        else:
+            worst = pos - sum(o.remaining for o in self._open_of(account_id, ticker, "sell")) - qty
+            if worst < -limit:
+                return "position_limit"
+        return None
 
     def _match(self, o: Order, now: pd.Timestamp) -> list[Trade]:
         book = self.books[o.ticker]
@@ -396,7 +408,7 @@ class Exchange:
                 continue
             fill = min(o.remaining, resting.remaining)
             buy, sell = (o, resting) if o.side == "buy" else (resting, o)
-            self._settle(buy.account, sell.account, o.ticker, best, fill)
+            self._settle(buy.account, sell.account, o.ticker, best, fill, taker=o.account)
             tr = Trade(id=self.next_trade_id, ticker=o.ticker, price=from_units(best), qty=fill,
                        buyer=buy.account, seller=sell.account, buy_order=buy.id, sell_order=sell.id,
                        aggressor=o.side, ts=now)
@@ -411,7 +423,7 @@ class Exchange:
                 resting.status = "partial"
         return trades
 
-    def _settle(self, buyer: str, seller: str, ticker: str, units: int, qty: int) -> None:
+    def _settle(self, buyer: str, seller: str, ticker: str, units: int, qty: int, taker: str | None = None) -> None:
         b, s = self.accounts[buyer], self.accounts[seller]
         b.cash_units -= units * qty
         s.cash_units += units * qty
@@ -455,8 +467,8 @@ class Exchange:
 
     def _record_trade(self, tr: Trade) -> None:
         self._trades.append(tr)
-        signed = (tr.price * tr.qty) * ((self.accounts[tr.buyer].kind == "user")
-                                        - (self.accounts[tr.seller].kind == "user"))
+        signed = (tr.price * tr.qty) * ((self.accounts[tr.buyer].kind in USER_FLOW_KINDS)
+                                        - (self.accounts[tr.seller].kind in USER_FLOW_KINDS))
         if signed:
             self._flow[tr.ticker] = (self.user_flow(tr.ticker, tr.ts) + signed, tr.ts)
         for fn in self.trade_listeners:

@@ -83,18 +83,35 @@ BOTS = [
      "size_notional": 100_000.0, "depth_growth": 1.2, "inventory_limit_notional": 2_000_000.0, "sigma_ref_bps": 30.0},
 ]
 
-# Session state -> spread and size multipliers (plan's table). Overnight spreads grow
-# through sigma itself. Pre-open narrows linearly from PRE_OPEN_NARROW_FROM (Sydney) to
-# the opening-auction values at the auction start.
-STATE_PARAMS = {
-    "continuous": {"spread_mult": 1.0, "size_mult": 1.0},        # tight
-    "closing_auction": {"spread_mult": 1.5, "size_mult": 0.6},   # wider
-    "overnight": {"spread_mult": 1.0, "size_mult": 0.8},         # spread grows with uncertainty
-    "pre_open": {"spread_mult": 1.25, "size_mult": 0.8},         # narrowing from 09:40
-    "opening_auction": {"spread_mult": 1.1, "size_mult": 0.8},   # keep quoting
-    "weekend_holiday": {"spread_mult": 2.0, "size_mult": 0.3},   # wide, thin
-    "halted": {"spread_mult": 4.0, "size_mult": 0.15},           # very wide, small
+# ---------------------------------------------------------------------------
+# Session policy: what each session state (session/state.py) decides, in one place
+# (read through session/policy.py).
+# - oracle_sources: what the Phase 1 oracle (oracle/engine.py) publishes in that state.
+# - spread_mult, size_mult: bot quoting (Phase 2). Overnight spreads grow through sigma
+#   itself. Pre-open narrows linearly from PRE_OPEN_NARROW_FROM (Sydney) to the
+#   opening-auction values at the auction start.
+# - max_leverage: perps (Phase 3, paper; tune later). Maintenance margin is half the
+#   initial margin at max leverage, so it follows the state too (config/perps.py).
+# - liquidations: False = no liquidations in that state (opening auction).
+# ---------------------------------------------------------------------------
+SESSION_POLICY = {
+    "continuous": {"oracle_sources": ("asx_delayed", "asx_open_print", "hold_awaiting_open_print"),
+                   "spread_mult": 1.0, "size_mult": 1.0, "max_leverage": 10, "liquidations": True},
+    "closing_auction": {"oracle_sources": ("hold_last_price", "hold_awaiting_open_print"),
+                        "spread_mult": 1.5, "size_mult": 0.6, "max_leverage": 10, "liquidations": True},
+    "overnight": {"oracle_sources": ("model",),
+                  "spread_mult": 1.0, "size_mult": 0.8, "max_leverage": 5, "liquidations": True},
+    "pre_open": {"oracle_sources": ("model",),
+                 "spread_mult": 1.25, "size_mult": 0.8, "max_leverage": 5, "liquidations": True},
+    "opening_auction": {"oracle_sources": ("hold_auction",),
+                        "spread_mult": 1.1, "size_mult": 0.8, "max_leverage": 5, "liquidations": False},
+    "weekend_holiday": {"oracle_sources": ("model",),
+                        "spread_mult": 2.0, "size_mult": 0.3, "max_leverage": 3, "liquidations": True},
+    "halted": {"oracle_sources": ("halted_frozen",),
+               "spread_mult": 4.0, "size_mult": 0.15, "max_leverage": 3, "liquidations": True},
 }
+# The bots' view of the table (Phase 2 name).
+STATE_PARAMS = {s: {"spread_mult": p["spread_mult"], "size_mult": p["size_mult"]} for s, p in SESSION_POLICY.items()}
 PRE_OPEN_NARROW_FROM = time(9, 40)
 
 # Refresh: every BOT_REFRESH_SECONDS, or sooner when the fair price moves by more than

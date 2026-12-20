@@ -13,8 +13,8 @@ A paper-trading service, separate from the Aureous platform (which runs on Hyper
 
 0. **Backtest** on free data: predicted vs real ASX opens, compared with a previous-close baseline and an index-only baseline. *(done)*
 1. Live fair price service. *(done)*
-2. Order book and bots. *(current phase)*
-3. Perps: margin, mark price, funding, liquidations.
+2. Order book and bots. *(done)*
+3. Perps: margin, mark price, funding, liquidations. *(current phase)*
 4. Refinements.
 
 Do not start a later phase until the user asks for it.
