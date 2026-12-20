@@ -141,26 +141,30 @@ def test_adl_when_the_fund_cannot_pay_ranked_and_at_the_bankruptcy_price():
     ev = x.liquidation_log[-1]
     assert ev["kind"] == "adl" and ev["deficit"] > 0
     fills = [f for f in x.adl_log if f["bankrupt"] == "alice"]
-    assert [f["counterparty"] for f in fills] == ["bob", "mm"]               # levered and profitable first
+    assert [f["counterparty"] for f in fills] == ["bob", INSURANCE_ACCOUNT]  # users first; house bots exempt
     assert [f["qty"] for f in fills] == [500, 1_400]
     p_b = fills[0]["price"]
     assert p_b > 44.0 and p_b == pytest.approx(44.0 + ev["deficit"] / 1_900, abs=0.01)   # worse than the mark for shorts
     assert x.accounts["alice"].cash_units == 0 and not any(x.accounts["alice"].positions.values())
-    assert x.accounts["bob"].positions.get(TK, 0) == 0 and x.accounts["mm"].positions.get(TK, 0) == 0
+    assert x.accounts["bob"].positions.get(TK, 0) == 0 and x.accounts["mm"].positions.get(TK, 0) == -1_400
+    assert x.accounts[INSURANCE_ACCOUNT].positions[TK] == 1_400              # the fund takes the rest
     assert x.value("bob") > 10_000.0                           # still profitable, less so
     conserved(x)
 
 
 def test_insurance_fund_with_negative_value_is_deleveraged():
+    """Against users only (house bots are exempt from ADL); the rest stays with the fund."""
     x = make(insurance=3_000.0)
     at(x, 50.0, T0)
-    long_alice(x)
-    at(x, 46.0, T0 + 60 * S)                                   # backstop: the fund holds 1,900 long
+    long_alice(x)                                              # mm short 1,900
+    x.open_margin_account("dave", 20_000.0)
+    assert x.place("dave", TK, "sell", 1_000, T0, order_type="market").ok   # dave short 1,000, mm short 900
+    at(x, 46.0, T0 + 60 * S, quote=False)                      # backstop: the fund holds 1,900 long
     assert x.accounts[INSURANCE_ACCOUNT].positions[TK] == 1_900
     at(x, 42.0, T0 + 61 * S, quote=False)                      # no book to unwind into; fund value < 0
-    assert x.accounts[INSURANCE_ACCOUNT].positions.get(TK, 0) == 0
-    assert x.value(INSURANCE_ACCOUNT) == pytest.approx(0.0, abs=1e-9)
-    assert any(f["bankrupt"] == INSURANCE_ACCOUNT for f in x.adl_log)
+    fills = [f for f in x.adl_log if f["bankrupt"] == INSURANCE_ACCOUNT]
+    assert [(f["counterparty"], f["qty"]) for f in fills] == [("dave", 1_000)]
+    assert x.accounts[INSURANCE_ACCOUNT].positions[TK] == 900 and x.accounts["mm"].positions[TK] == -900
     conserved(x)
 
 
@@ -196,7 +200,10 @@ def test_leverage_drop_at_1611_partially_liquidates_not_closes():
     at(x, 50.0, T0)
     long_alice(x, qty=1_950, lev=10)
     assert not x.below_maintenance("alice")
-    at(x, 49.8, T0 + 3 * 3600 * S, state="overnight", source="model")     # 10x -> 5x, maintenance 10%
+    t1611 = T0 + 3 * 3600 * S
+    at(x, 49.8, t1611, state="overnight", source="model")                 # 10x -> 5x, maintenance 5% -> 10%
+    assert x.liquidation_log == []                                        # phased in over 30 minutes
+    at(x, 49.8, t1611 + 30 * 60 * S, state="overnight", source="model")
     ev = x.liquidation_log[-1]
     assert ev["kind"] == "partial" and ev["state"] == "overnight"
     assert 0 < x.accounts["alice"].positions[TK] < 1_950

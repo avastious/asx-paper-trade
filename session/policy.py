@@ -7,7 +7,7 @@ ticker); the table is SESSION_POLICY in config/market.py.
 from dataclasses import dataclass
 
 from config.market import SESSION_POLICY
-from config.perps import MAINTENANCE_FRACTION
+from config.perps import MAINTENANCE_FRACTION, MODEL_ORACLE_MAX_LEVERAGE, MODEL_ORACLE_SOURCES
 from session.state import SessionState
 
 
@@ -35,6 +35,17 @@ def policy(state) -> StatePolicy:
 
 def max_leverage(state) -> int:
     return policy(state).max_leverage
+
+
+def max_leverage_for(state, source: str | None = None) -> int:
+    """Max leverage for new risk in `state` with oracle `source`: the state's max, capped at
+    MODEL_ORACLE_MAX_LEVERAGE while the oracle is the model or a held model value (so 5x
+    holds after the open until the delayed real open price has arrived; decision 2 after
+    Phase 3). Drops are phased in on the perp exchange (engine/margin.LeverageRamp)."""
+    lev = max_leverage(state)
+    if source in MODEL_ORACLE_SOURCES:
+        lev = min(lev, MODEL_ORACLE_MAX_LEVERAGE)
+    return lev
 
 
 def maintenance_rate(state) -> float:

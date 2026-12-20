@@ -144,14 +144,16 @@ def test_fees_go_to_the_insurance_fund_and_cash_is_conserved():
     taker = round(notional_units * TAKER_FEE_BPS / 1e4)
     maker = round(notional_units * MAKER_FEE_BPS / 1e4)
     assert r.ok
-    assert x.accounts[INSURANCE_ACCOUNT].cash_units - ins0 == taker + maker
+    assert maker > 0
+    assert x.accounts[INSURANCE_ACCOUNT].cash_units - ins0 == taker      # the maker is a house bot: no fee
     assert sum(a.cash_units for a in x.accounts.values()) == total0
     assert sum(a.positions.get("BHP.AX", 0) for a in x.accounts.values()) == 0
 
 
 def test_state_change_keeps_positions_but_blocks_new_risk():
-    """16:11: max leverage 10x -> 5x. A ~9.8x position is not closed by the change itself, but
-    maintenance rises to 10% and new risk needs the 5x initial margin; reducing is allowed."""
+    """16:11: max leverage 10x -> 5x. A ~9.8x position is not closed by the change itself, new
+    risk needs the 5x initial margin at once, and maintenance rises from 5% to 10% over the
+    next 30 minutes (decision 1 after Phase 3); reducing is allowed."""
     x = make_x()
     quote(x)
     x.open_margin_account("alice", 10_000.0)
@@ -164,7 +166,11 @@ def test_state_change_keeps_positions_but_blocks_new_risk():
     quote(x, now=later)
     s = x.account_summary("alice")
     assert s["positions"][0]["qty"] == 1_950                                        # not grandfathered, not closed
-    assert s["maintenance"] == pytest.approx(1_950 * 49.8 * 0.10, rel=1e-3)
+    assert s["maintenance"] == pytest.approx(1_950 * 49.8 * 0.05, rel=1e-3)        # phase-in starts at the old rate
+    assert s["positions"][0]["max_leverage"] == 5 and s["positions"][0]["leverage_phase"] is not None
+    for tk, p in (("BHP.AX", 49.8), ("CBA.AX", 150.0)):
+        x.update_oracle(tk, p, 0.003, later + pd.Timedelta(minutes=30), "overnight", "model")
+    assert x.account_summary("alice")["maintenance"] == pytest.approx(1_950 * 49.8 * 0.10, rel=1e-3)
     assert x.below_maintenance("alice")                                             # liquidation engine's job (C3)
     r = x.place("alice", "CBA.AX", "buy", 1, later, order_type="market")
     assert not r.ok and r.reason == "insufficient_margin"                           # new risk refused

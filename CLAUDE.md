@@ -14,8 +14,8 @@ A paper-trading service, separate from the Aureous platform (which runs on Hyper
 0. **Backtest** on free data: predicted vs real ASX opens, compared with a previous-close baseline and an index-only baseline. *(done)*
 1. Live fair price service. *(done)*
 2. Order book and bots. *(done)*
-3. Perps: margin, mark price, funding, liquidations. *(current phase)*
-4. Refinements.
+3. Perps: margin, mark price, funding, liquidations. *(done)*
+4. Refinements, free parts only: a wider universe toward the ASX 200 and rule-based announcement handling (no Claude API, no paid feed, no pre-open auction blend). *(current phase)*
 
 Do not start a later phase until the user asks for it.
 
@@ -50,6 +50,14 @@ Do not start a later phase until the user asks for it.
 4. **Price band** stays at 3σ with a 25 bps floor.
 5. **Auctions: decided, none (2026-12-20).** The paper book trades continuously 24/7, with no opening or closing auctions of its own. The session states named after ASX's real auctions still set the oracle source, bot spreads and leverage.
 
+## Decisions (2026-12-20, after Phase 3)
+
+1. **Leverage drops are phased in.** When a stock's max leverage drops (16:11 10x to 5x, Saturday or holiday 00:00 5x to 3x, a halt to 3x, an announcement cut), new risk is capped at the new max at once and the maintenance rate moves linearly from the old rate to the new one over 30 minutes after the change. Rises are instant.
+2. **5x holds after the open** until the oracle has switched to the delayed real ASX price for that stock (source no longer `model`, `hold_auction` or `hold_awaiting_open_print`); then 10x applies at once.
+3. **Parameters kept:** the leverage table, the funding cap (0.1% per hour) and divisor (8), and fees (taker 4.5 bps, maker 1.5 bps).
+4. **House bots** pay no fees and are not ADL counterparties. What only bots hold the other side of goes to the insurance fund at the bankruptcy price.
+5. **Margin model:** keep the Hyperliquid stand-in.
+
 ## Hard rules
 
 - **Time.** Do all time maths in UTC. Store timestamps as tz-aware UTC and convert only at the edges, using `zoneinfo` (`Australia/Sydney`, `America/New_York`). Never use naive datetimes, fixed UTC offsets or `pytz`. Sydney and New York change daylight saving on different dates, so the gap between them is not constant; get session times from the zone, never hard-code them as UTC. `tzdata` is a dependency because Windows has no system tz database.
@@ -66,7 +74,7 @@ Do not start a later phase until the user asks for it.
 
 ## Layout
 
-`ingest/` data fetch and caching · `fairvalue/` fair-price models · `session/` session state machine, trading calendar and per-state policy (`session/policy.py`) · `oracle/` live fair-price engine, publisher service (`oracle.service`) and morning charts (`oracle.chart`) · `engine/` paper exchange (order book, accounts, oracle reference), market service (`engine.service`) and simulation (`engine.sim`); perps: margin maths (`engine/margin.py`), mark price (`engine/mark.py`), funding (`engine/funding.py`), perp exchange with liquidations, insurance fund and ADL (`engine/perps.py`) and perp simulation (`engine.perp_sim`) · `bots/` Avellaneda-Stoikov market makers · `backtest/` Phase 0 harness and reports · `config/` tickers, session times, parameters · `tests/` pytest. Cached raw data goes in `data/`, which git ignores; the live service writes to `data/live/` and cache replays to `data/replay/`. Phase 1 settings (calendar, session times, open schedule, live marks, alpha grid) are in `config/live.py`; notes in `reports/phase1_notes.md`. Phase 2 settings (price steps, band, bots, per-state parameters, simulation) are in `config/market.py`; the market service writes to `data/market/` and the simulation to `data/sim/`; notes in `reports/phase2_notes.md`. The per-state table (oracle source, bot spreads, max leverage, liquidations) is `SESSION_POLICY` in `config/market.py`; Phase 3 settings (margin, fees, mark, funding, liquidations, perp simulation) are in `config/perps.py`; perps persist to `data/market/perps/`; notes in `reports/phase3_notes.md`.
+`ingest/` data fetch and caching · `fairvalue/` fair-price models · `session/` session state machine, trading calendar and per-state policy (`session/policy.py`) · `oracle/` live fair-price engine, publisher service (`oracle.service`) and morning charts (`oracle.chart`) · `engine/` paper exchange (order book, accounts, oracle reference), market service (`engine.service`) and simulation (`engine.sim`); perps: margin maths (`engine/margin.py`), mark price (`engine/mark.py`), funding (`engine/funding.py`), perp exchange with liquidations, insurance fund and ADL (`engine/perps.py`) and perp simulation (`engine.perp_sim`); phased leverage drops (`engine/margin.LeverageRamp`); Phase 1 fetch status as the market judges it (`engine/feed.py`) · `bots/` Avellaneda-Stoikov market makers · `backtest/` Phase 0 harness and reports · `config/` tickers, session times, parameters · `tests/` pytest. Cached raw data goes in `data/`, which git ignores; the live service writes to `data/live/` and cache replays to `data/replay/`. Phase 1 settings (calendar, session times, open schedule, live marks, alpha grid) are in `config/live.py`; notes in `reports/phase1_notes.md`. Phase 2 settings (price steps, band, bots, per-state parameters, simulation) are in `config/market.py`; the market service writes to `data/market/` and the simulation to `data/sim/`; notes in `reports/phase2_notes.md`. The per-state table (oracle source, bot spreads, max leverage, liquidations) is `SESSION_POLICY` in `config/market.py`; Phase 3 settings (margin, fees, mark, funding, liquidations, perp simulation) are in `config/perps.py`; perps persist to `data/market/perps/`; notes in `reports/phase3_notes.md`.
 
 ## Commands
 

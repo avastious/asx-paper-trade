@@ -45,7 +45,7 @@ from engine.reference import reference_from_record
 from engine.sim import SIM_DIR, apply_halts, daytime_sigmas, fair_path
 from engine.ticks import from_units, round_down, round_up
 from session.policy import max_leverage
-from session.state import SYDNEY, SessionState, sydney_date, to_utc
+from session.state import SYDNEY, SessionState, session_state, sydney_date, to_utc
 
 REPORT_DIR = Path(__file__).resolve().parent.parent / "reports" / "output" / "phase3_sim"
 STATE_ORDER = [s.value for s in SessionState]
@@ -169,7 +169,7 @@ class PerpSimulation:
             if tk not in self.x.refs:
                 continue
             ref = self.refs[tk]
-            lev = min(int(self.rng.choice(self.leverage_choices)), max_leverage(ref.state))
+            lev = min(int(self.rng.choice(self.leverage_choices)), self.x.max_leverage_of(tk))
             use = self.rng.uniform(*self.margin_use)
             free = self.x.value(t) - self.x.initial_required(t)
             qty = int(free * use * lev / ref.price)
@@ -314,6 +314,41 @@ def close_1611(steps: pd.DataFrame, liq: pd.DataFrame, marks: pd.DataFrame) -> p
     return pd.DataFrame(rows)
 
 
+def drop_instants(times) -> list[pd.Timestamp]:
+    """Steps at which the calendar's max leverage drops (16:11 10x -> 5x, Saturday or holiday
+    00:00 5x -> 3x), from the session state of a generic ticker."""
+    times = sorted(pd.to_datetime(pd.Series(times), utc=True).unique())
+    levs = [max_leverage(session_state(t, "")) for t in times]
+    return [t for t, a, b in zip(times[1:], levs, levs[1:]) if b < a]
+
+
+def liquidation_timing(liq: pd.DataFrame, times) -> dict:
+    """Liquidation events by time since the last leverage drop: at the drop step, within 30
+    minutes after, 30 to 60 minutes after, or other; plus the most events in one step."""
+    drops = drop_instants(times)
+    out = {"at_drop": 0, "0_30min_after": 0, "30_60min_after": 0, "other": 0, "max_events_in_one_minute": 0,
+           "by_drop": {"16:11": 0, "00:00": 0}}
+    if liq.empty:
+        return out
+    t = pd.to_datetime(liq["time"], utc=True)
+    for ev in t:
+        prior = [d for d in drops if d <= ev]
+        mins = None if not prior else (ev - prior[-1]).total_seconds() / 60
+        if mins is not None and mins < 60:
+            label = prior[-1].tz_convert(SYDNEY).strftime("%H:%M")
+            out["by_drop"][label] = out["by_drop"].get(label, 0) + 1
+        if mins == 0:
+            out["at_drop"] += 1
+        elif mins is not None and mins < 30:
+            out["0_30min_after"] += 1
+        elif mins is not None and mins < 60:
+            out["30_60min_after"] += 1
+        else:
+            out["other"] += 1
+    out["max_events_in_one_minute"] = int(t.dt.floor("min").value_counts().max())
+    return out
+
+
 def plot(steps: pd.DataFrame, liq: pd.DataFrame, out: Path) -> None:
     import matplotlib
 
@@ -397,6 +432,7 @@ def write_results(sim: PerpSimulation, out_dir: Path = REPORT_DIR) -> dict:
         "funding": {"stock_hours": len(funding),
                     "capped_pct": float(100 * (funding["rate"].abs() >= 0.001 - 1e-12).mean()) if len(funding) else 0.0},
         "paused_steps_with_accounts_below_maintenance": int((steps["below_mm_paused"] > 0).sum()),
+        "liquidation_timing": liquidation_timing(liq, steps["now"]),
         "traders": {"n": len(traders), **{k: v for k, v in sim.counts.items() if k.startswith("trader")}},
         "noise_orders": sim.counts["noise_orders"], "noise_rejects": sim.counts["noise_rejects"],
         "arb_orders": sim.counts["arb_orders"], "trades": len(x.trades()),

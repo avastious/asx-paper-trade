@@ -18,10 +18,15 @@ Accounts:
   bot        the house market makers (engine/../bots): no margin, a hard position limit.
   insurance  the insurance fund: receives fees and backstops liquidations.
 
-New risk must meet the initial margin at min(leverage setting, the state's max leverage);
-an order that only reduces a position is always accepted. Maintenance follows the
-current state, so when the max leverage drops (e.g. 16:11, 10x -> 5x) positions are not
-grandfathered: an account left below the new maintenance is partially liquidated.
+New risk must meet the initial margin at min(leverage setting, the stock's max leverage);
+an order that only reduces a position is always accepted. The max leverage is the
+state's (session/policy.py), capped at 5x while the oracle is the model or a held model
+value (so 5x holds after the open until the delayed open print arrives), and by any
+announcement cut. A drop is phased in (engine/margin.LeverageRamp): new risk is capped at
+the new max at once, and the maintenance rate moves linearly to the new rate over 30
+minutes, so liquidations at 16:11 and Saturday 00:00 do not bunch. Rises are instant.
+Positions are not grandfathered: an account left below maintenance is partially liquidated.
+House bots pay no fees and are not ADL counterparties.
 
 Every transfer (trades, fees, funding, liquidation takeovers, ADL) moves integer cash
 units between accounts, and every long has a short, so the sum of all account values
@@ -34,15 +39,15 @@ from pathlib import Path
 import pandas as pd
 
 from config.perps import (
-    BACKSTOP_FRACTION, DEFAULT_LEVERAGE, HANDOVER_SECONDS, INSURANCE_ACCOUNT, INSURANCE_SEED_CASH,
-    INSURANCE_UNWIND_MAX_NOTIONAL, LEVERAGE_SETTING_MAX, LIQ_TARGET_BUFFER, MAKER_FEE_BPS,
-    MARK_MAX_MOVE_BPS_PER_SECOND, TAKER_FEE_BPS,
+    BACKSTOP_FRACTION, DEFAULT_LEVERAGE, HANDOVER_SECONDS, HOUSE_BOTS_IN_ADL, HOUSE_BOTS_PAY_FEES,
+    INSURANCE_ACCOUNT, INSURANCE_SEED_CASH, INSURANCE_UNWIND_MAX_NOTIONAL, LEVERAGE_SETTING_MAX,
+    LIQ_TARGET_BUFFER, MAINTENANCE_FRACTION, MAKER_FEE_BPS, MARK_MAX_MOVE_BPS_PER_SECOND, TAKER_FEE_BPS,
 )
 from engine.exchange import UNITS_PER_DOLLAR, Account, Exchange, Order
 from engine.funding import FundingClock, funding_payments, premium
-from engine.margin import effective_leverage, liquidation_price
+from engine.margin import LeverageRamp, liquidation_price
 from engine.mark import MarkTracker
-from session.policy import liquidations_allowed, maintenance_rate
+from session.policy import liquidations_allowed, max_leverage_for
 from session.state import SessionState, to_utc
 
 ISO_SEP = "~"
@@ -69,6 +74,8 @@ class PerpExchange(Exchange):
         self.entry: dict[str, dict[str, float]] = {}   # account -> ticker -> average entry price
         self.lev: dict[str, dict[str, int]] = {}       # account -> ticker -> leverage setting
         self.isolated: dict[str, tuple[str, str]] = {} # sub-account -> (parent, ticker)
+        self.ramps: dict[str, LeverageRamp] = {}       # ticker -> max leverage and phased maintenance rate
+        self.leverage_caps: dict[str, int] = {}        # ticker -> extra cap (announcement rules), if any
         self.deposits_units = 0
         self.fees_units = 0
         self.open_account(INSURANCE_ACCOUNT, kind="insurance", cash=insurance_cash)
@@ -125,7 +132,46 @@ class PerpExchange(Exchange):
         now = to_utc(now)
         self.oracle[ticker] = {"price": float(price), "sigma": float(sigma), "state": SessionState(state).value,
                                "source": source, "as_of": now, "stale": False}
+        self._update_ramp(ticker, now)
         return self.set_reference(ticker, price, sigma, now, SessionState(state).value)
+
+    # --- max leverage and maintenance per stock ------------------------------------------------
+
+    def target_leverage(self, ticker: str) -> int:
+        """Max leverage for new risk now: the state's, capped while the oracle is the model,
+        and by any announcement cut."""
+        o = self.oracle[ticker]
+        lev = max_leverage_for(o["state"], o["source"])
+        cap = self.leverage_caps.get(ticker)
+        return lev if cap is None else max(1, min(lev, int(cap)))
+
+    def set_leverage_cap(self, ticker: str, cap: int | None, now=None) -> None:
+        """An extra max-leverage cap for one stock (None removes it); phased like any drop."""
+        if cap is None:
+            self.leverage_caps.pop(ticker, None)
+        else:
+            self.leverage_caps[ticker] = int(cap)
+        if now is not None and ticker in self.oracle:
+            self._update_ramp(ticker, to_utc(now))
+
+    def _update_ramp(self, ticker: str, now) -> None:
+        r = self.ramps.get(ticker)
+        if r is None:
+            r = self.ramps[ticker] = LeverageRamp()
+        r.update(now, self.target_leverage(ticker))
+
+    def max_leverage_of(self, ticker: str) -> int:
+        r = self.ramps.get(ticker)
+        if r is None or r.target is None:
+            raise KeyError(f"no oracle for {ticker}")
+        return r.target
+
+    def maintenance_rate_of(self, ticker: str) -> float:
+        """Maintenance margin per unit of notional in force (phased after a drop)."""
+        r = self.ramps.get(ticker)
+        if r is None or r.rate is None:
+            raise KeyError(f"no oracle for {ticker}")
+        return r.rate
 
     def mark_oracle_stale(self, ticker: str) -> None:
         """No fresh oracle: no new orders (no reference), the mark and funding samples stop,
@@ -146,6 +192,8 @@ class PerpExchange(Exchange):
     def step(self, now) -> None:
         """Update every mark, sample premiums, settle funding on the hour, run liquidations."""
         now = to_utc(now)
+        for tk in self.oracle:
+            self._update_ramp(tk, now)                 # the phase-in runs on the clock, even if stale
         for tk, o in self.oracle.items():
             if o["stale"] or tk not in self.refs:
                 continue
@@ -180,9 +228,13 @@ class PerpExchange(Exchange):
                 self._liquidate(acct_id, now, value, mm)
         ins = self.accounts[INSURANCE_ACCOUNT]
         held = [tk for tk, q in ins.positions.items() if q]
-        if held and self.value(INSURANCE_ACCOUNT) < 0 and not any(self.oracle[tk]["stale"] for tk in held):
+        if held and self.value(INSURANCE_ACCOUNT) < 0 and not any(self.oracle[tk]["stale"] for tk in held) \
+                and any(self._adl_rank(tk, 1 if ins.positions[tk] > 0 else -1, INSURANCE_ACCOUNT) for tk in held):
+            n = len(self.adl_log)
             deficit = self._adl(INSURANCE_ACCOUNT, now)
-            self.liquidation_log.append(self._event(INSURANCE_ACCOUNT, now, "adl", None, None, held, 0, 0.0, deficit))
+            if len(self.adl_log) > n:
+                self.liquidation_log.append(self._event(INSURANCE_ACCOUNT, now, "adl", None, None, held, 0, 0.0,
+                                                        deficit))
 
     def _event(self, acct_id, now, kind, value, mm, tickers, qty, notional, deficit=0.0) -> dict:
         st = {self.oracle[tk]["state"] for tk in tickers}
@@ -204,7 +256,7 @@ class PerpExchange(Exchange):
             if v >= (1 + LIQ_TARGET_BUFFER) * m:
                 break
             q = acct.positions[tk]
-            mark, mmr = self._price_for(tk), maintenance_rate(self.state_of(tk))
+            mark, mmr = self._price_for(tk), self.maintenance_rate_of(tk)
             want = min(abs(q), math.ceil((m - v / (1 + LIQ_TARGET_BUFFER)) / (mark * mmr)))
             if want <= 0:
                 continue
@@ -264,6 +316,8 @@ class PerpExchange(Exchange):
             q = a.positions.get(ticker, 0)
             if a.id in (exclude, INSURANCE_ACCOUNT) or q == 0 or (q > 0) == (side_sign > 0):
                 continue
+            if a.kind == "bot" and not HOUSE_BOTS_IN_ADL:
+                continue
             mark, entry = self._price_for(ticker), self.entry_price(a.id, ticker) or self._price_for(ticker)
             pnl_pct = (mark - entry) / entry * (1 if q > 0 else -1)
             if a.kind == "bot":
@@ -277,7 +331,10 @@ class PerpExchange(Exchange):
 
     def _adl(self, acct_id: str, now) -> float:
         """Close every position of `acct_id` against the opposite side at its bankruptcy
-        price (where its value is exactly zero). Returns the deficit borne (A$)."""
+        price (where its value is exactly zero). Returns the deficit borne (A$).
+        Counterparties are users (house bots are exempt); what no user can take, the
+        insurance fund takes at the bankruptcy price. The fund's own positions are only
+        deleveraged against users; what is left stays with it and is unwound through the book."""
         acct = self.accounts[acct_id]
         held = {tk: q for tk, q in acct.positions.items() if q}
         at_mark = {tk: round(q * self._price_for(tk) * UNITS_PER_DOLLAR) for tk, q in held.items()}
@@ -292,10 +349,13 @@ class PerpExchange(Exchange):
             amount = at_mark[tk] + shares[tk]       # what the bankrupt account receives for the whole position
             remaining, paid = abs(q), 0
             sign = 1 if q > 0 else -1
-            for cp in self._adl_rank(tk, sign, acct_id):
+            cps = self._adl_rank(tk, sign, acct_id)
+            if acct_id != INSURANCE_ACCOUNT:
+                cps.append(INSURANCE_ACCOUNT)           # last resort: only house bots hold the other side
+            for cp in cps:
                 if remaining == 0:
                     break
-                take = min(remaining, abs(self.accounts[cp].positions[tk]))
+                take = remaining if cp == INSURANCE_ACCOUNT else min(remaining, abs(self.accounts[cp].positions[tk]))
                 cash = amount - paid if take == remaining else round(amount * take / abs(q))
                 self._transfer_position(acct_id, cp, tk, sign * take, cash)
                 self.adl_log.append({"time": now.isoformat(), "bankrupt": acct_id, "counterparty": cp, "ticker": tk,
@@ -355,7 +415,7 @@ class PerpExchange(Exchange):
 
     def maintenance(self, account_id: str) -> float:
         acct = self.accounts[account_id]
-        return sum(abs(q) * self._price_for(tk) * maintenance_rate(self.state_of(tk))
+        return sum(abs(q) * self._price_for(tk) * self.maintenance_rate_of(tk)
                    for tk, q in acct.positions.items() if q)
 
     def _open_qty(self, account_id: str, ticker: str) -> tuple[int, int]:
@@ -383,7 +443,7 @@ class PerpExchange(Exchange):
                 sells += extra[2] if extra[1] == "sell" else 0
             worst = max(abs(pos + buys), abs(pos - sells))
             if worst:
-                lev = effective_leverage(self.leverage_of(account_id, tk), self.state_of(tk))
+                lev = max(1, min(self.leverage_of(account_id, tk), self.max_leverage_of(tk)))
                 need += worst * self._price_for(tk) / lev
         return need
 
@@ -524,7 +584,7 @@ class PerpExchange(Exchange):
         ins = self.accounts[INSURANCE_ACCOUNT]
         for acct_id in (buyer, seller):
             acct = self.accounts[acct_id]
-            if acct.kind == "insurance":
+            if acct.kind == "insurance" or (acct.kind == "bot" and not HOUSE_BOTS_PAY_FEES):
                 continue
             fee = round(units * qty * (TAKER_FEE_BPS if acct_id == taker else MAKER_FEE_BPS) / 1e4)
             acct.cash_units -= fee
@@ -540,8 +600,8 @@ class PerpExchange(Exchange):
         value = self.value(account_id)
         rows = []
         for tk, q in held.items():
-            mark, st = self._price_for(tk), self.state_of(tk)
-            others = cash + sum(qq * self._price_for(t2) - abs(qq) * self._price_for(t2) * maintenance_rate(self.state_of(t2))
+            mark, st, mmr = self._price_for(tk), self.state_of(tk), self.maintenance_rate_of(tk)
+            others = cash + sum(qq * self._price_for(t2) - abs(qq) * self._price_for(t2) * self.maintenance_rate_of(t2)
                                 for t2, qq in held.items() if t2 != tk)
             entry = self.entry_price(account_id, tk)
             rows.append({
@@ -550,9 +610,10 @@ class PerpExchange(Exchange):
                 "unrealised_pnl": None if entry is None else q * (mark - entry),
                 "leverage_setting": self.leverage_of(account_id, tk),
                 "effective_leverage": abs(q) * mark / value if value > 0 else None,
-                "max_leverage": effective_leverage(LEVERAGE_SETTING_MAX, st),
-                "maintenance_rate": maintenance_rate(st),
-                "liquidation_price": liquidation_price(q, others, maintenance_rate(st)),
+                "max_leverage": self.max_leverage_of(tk),
+                "maintenance_rate": mmr, "maintenance_leverage": MAINTENANCE_FRACTION / mmr,
+                "leverage_phase": self.ramps[tk].phase,
+                "liquidation_price": liquidation_price(q, others, mmr),
             })
         return rows
 
@@ -593,6 +654,7 @@ class PerpExchange(Exchange):
             "marks": self.marks, "entry": self.entry, "lev": self.lev,
             "isolated": {k: list(v) for k, v in self.isolated.items()}, "last_price": self.last_price,
             "trackers": {tk: tr.state_dict() for tk, tr in self.trackers.items()},
+            "ramps": {tk: r.to_dict() for tk, r in self.ramps.items()}, "leverage_caps": self.leverage_caps,
             "funding": {"hour": None if self.funding.hour is None else self.funding.hour.isoformat(),
                         "samples": self.funding.samples,
                         "last_sample": {tk: t.isoformat() for tk, t in self.funding.last_sample.items()}},
@@ -618,6 +680,11 @@ class PerpExchange(Exchange):
             tr = x.trackers[tk] = MarkTracker(handover_seconds=x.handover_seconds,
                                               max_move_bps_per_second=x.mark_max_move)
             tr.load(t)
+        x.ramps = {tk: LeverageRamp.from_dict(r) for tk, r in p.get("ramps", {}).items()}
+        x.leverage_caps = dict(p.get("leverage_caps", {}))
+        for tk, o in x.oracle.items():               # state saved before the phase-in existed
+            if tk not in x.ramps:
+                x._update_ramp(tk, o["as_of"])
         f = p["funding"]
         x.funding.hour = None if f["hour"] is None else to_utc(pd.Timestamp(f["hour"]))
         x.funding.samples = {tk: list(v) for tk, v in f["samples"].items()}

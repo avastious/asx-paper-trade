@@ -19,9 +19,22 @@ DEFAULT_LEVERAGE = 3                # a user's leverage setting per stock until 
 LEVERAGE_SETTING_MAX = 10           # highest setting accepted; the state's max caps it in use
 PERP_STARTING_CASH = 100_000.0      # default paper deposit for a new perp account
 
+# --- leverage changes at a state change (user decisions 1 and 2 after Phase 3) -----------
+# A drop in max leverage (16:11 10x -> 5x, Saturday or holiday 00:00 5x -> 3x, a halt
+# 10x or 5x -> 3x, an announcement cut) is phased in: from the change, the maintenance
+# rate moves linearly from the old rate to the new one over LEVERAGE_DROP_PHASE_SECONDS.
+# New risk is capped at the new max at once. A rise in max leverage is instant.
+LEVERAGE_DROP_PHASE_SECONDS = 30 * 60
+# While a stock's oracle is the model or a held model value (MODEL_ORACLE_SOURCES below),
+# max leverage is at most this, so 5x holds after 10:00 until the delayed real open price
+# has arrived; then the state's max (10x) applies at once.
+MODEL_ORACLE_MAX_LEVERAGE = 5
+
 # --- fees (Hyperliquid base tier as a stand-in): to the insurance fund -----------------
+# Users pay them; the house bots and the insurance fund do not (user decision 4).
 TAKER_FEE_BPS = 4.5
 MAKER_FEE_BPS = 1.5
+HOUSE_BOTS_PAY_FEES = False
 
 # --- mark price ---------------------------------------------------------------------------
 # mark = median(oracle, oracle + EMA_150s(mid - oracle), median(best bid, best ask, last trade)),
@@ -58,12 +71,15 @@ FUNDING_CAP_PER_HOUR = 0.001        # 0.1% per hour
 # below BACKSTOP_FRACTION * maintenance the fund takes over every position at the mark,
 # keeping any margin left and paying any deficit.
 # If the fund cannot pay, the positions are auto-deleveraged (ADL) against the opposite
-# side at the bankruptcy price, most profitable and most leveraged first.
+# side at the bankruptcy price, most profitable and most leveraged first. House bots are
+# not ADL counterparties (user decision 4): what only they hold the other side of is taken
+# by the insurance fund at the bankruptcy price (the house absorbs it).
 LIQ_TARGET_BUFFER = 0.25
 BACKSTOP_FRACTION = 2.0 / 3.0
 INSURANCE_ACCOUNT = "insurance"
 INSURANCE_SEED_CASH = 1_000_000.0
 INSURANCE_UNWIND_MAX_NOTIONAL = 250_000.0   # per stock per tick, through the book
+HOUSE_BOTS_IN_ADL = False
 
 # --- simulation (engine/perp_sim.py) ------------------------------------------------------------
 PERP_SIM_TRADERS = 60
