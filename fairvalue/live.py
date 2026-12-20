@@ -12,6 +12,13 @@ model, and so on; after 09:59 the 09:59 model. At each mark the live value is th
 Phase 0 snapshot prediction (bars visible strictly before the mark = bars closed
 at or before the snapshot), which the replay test checks.
 
+Blend (user decision 3). So the price does not step when the model switches, the
+outgoing model hands over to the incoming one linearly over MODEL_BLEND_MINUTES
+(15) after each mark, or over the whole gap when the next mark is closer (09:50 to
+09:59). r_hat(t) = (1 - w) * r_out(x_t) + w * r_in(x_t): both models are applied
+to the same drivers x_t visible strictly before t, so the blend adds no look-ahead.
+At a mark instant w = 0, so the value there is still the Phase 0 prediction.
+
 Band. For each ticker and snapshot, 80% offsets are calibrated exactly as in
 Phase 0 (fairvalue/bands.py): split-conformal quantiles of that model's own
 out-of-sample residuals over the last 250 trading days before D, per stock with
@@ -28,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.dataset import build_stock_frame, feature_columns
+from config.live import MODEL_BLEND_MINUTES
 from config.universe import (
     AUDUSD, BAND_GROUPS, BAND_LOOKBACK_DAYS, BAND_MIN_GROUP, BAND_MIN_STOCK, BAND_QUANTILES,
     COMMON_DRIVERS, RIDGE_CV_SPLITS, SNAPSHOTS, TRAIN_WINDOW_DAYS, US_LISTINGS,
@@ -75,6 +83,34 @@ def model_label_at(now, marks: dict[str, pd.Timestamp]) -> str:
         if now <= mark:
             return label
     return list(marks)[-1]
+
+
+def model_weights_at(now, marks: dict[str, pd.Timestamp],
+                     blend_minutes: float = MODEL_BLEND_MINUTES) -> dict[str, float]:
+    """Weights of the snapshot models at `now` (see Blend in the module docstring).
+
+    The incoming model is the one of the first mark at or after `now`. Within the
+    blend window after the previous mark, the previous mark's model keeps weight
+    1 - w; at the mark instant itself w = 0.
+    """
+    now = to_utc(now)
+    labels = list(marks)
+    incoming = model_label_at(now, marks)
+    i = labels.index(incoming)
+    if i == 0 or now > marks[incoming]:
+        return {incoming: 1.0}
+    outgoing = labels[i - 1]
+    start = marks[outgoing]
+    length = min(pd.Timedelta(minutes=blend_minutes), marks[incoming] - start)
+    w = (now - start) / length
+    if w >= 1.0:
+        return {incoming: 1.0}
+    return {outgoing: float(1.0 - w), incoming: float(w)}
+
+
+def blended_prediction(models: dict, weights: dict[str, float], feats: dict[str, float]) -> float:
+    """Weighted log-return prediction of the snapshot models in `weights`."""
+    return float(sum(w * models[label].predict(feats) for label, w in weights.items()))
 
 
 def band_offsets_at(now, anchor, marks: dict[str, pd.Timestamp], offsets: dict[str, tuple[float, float]]):

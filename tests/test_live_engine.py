@@ -94,7 +94,9 @@ def make_engine(data, alphas=RIDGE_ALPHAS, **kw):
 @pytest.mark.skipif(not PHASE0_PREDS.exists(), reason="needs the Phase 0 predictions")
 def test_replay_reproduces_phase0_at_the_marks(data):
     """At each live mark, log(fair / adjusted close) equals the Phase 0 prediction for
-    that snapshot and the band offsets equal Phase 0's calibrated band (same alpha grid)."""
+    that snapshot and the band offsets equal Phase 0's calibrated band (same alpha grid).
+    The model blend (decision 3) starts at the mark with zero weight on the incoming model,
+    so the comparison at the mark instants is unchanged."""
     p0 = pd.read_csv(PHASE0_PREDS, parse_dates=["session_date"])
     p0 = p0[(p0["method"] == "model") & p0["stock"].isin(TICKERS)]
     p0["session_date"] = p0["session_date"].dt.date
@@ -115,6 +117,7 @@ def test_replay_reproduces_phase0_at_the_marks(data):
                     continue
                 row, fp = p0.loc[key], out[tk]
                 assert fp.target_session == day and fp.model_label == label
+                assert fp.model_weights == {label: 1.0}  # blend weight is zero at a mark instant
                 # 09:59 is also the auction start: the held value is the mark value.
                 assert fp.oracle_source == ("hold_auction" if label == "09:59" else "model")
                 assert fp.r_hat == pytest.approx(row["pred"], abs=1e-9), key

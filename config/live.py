@@ -88,6 +88,10 @@ LIVE_MARKS = {
     "09:50": (time(9, 50), "target_morning"),
     "09:59": (time(9, 59), "target_morning"),
 }
+# Model blend (user decision 3): after each mark the outgoing snapshot model hands
+# over to the incoming one linearly over this many minutes, or over the whole gap
+# when the next mark is closer (09:50 to 09:59 blends over 9 minutes).
+MODEL_BLEND_MINUTES = 15
 
 # ---------------------------------------------------------------------------
 # Model. Phase 1 alpha grid, fixed in advance (user decision): 0.01 to 10000,

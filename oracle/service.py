@@ -44,7 +44,7 @@ BACKOFF_AFTER_ERRORS = 3
 BACKOFF = pd.Timedelta(minutes=15)
 MARK_WINDOW = pd.Timedelta(seconds=SERVICE_TICK_SECONDS)
 HISTORY_FIELDS = [
-    "now", "ticker", "state", "oracle_source", "oracle_price", "delayed", "target_session", "model_label",
+    "now", "ticker", "state", "oracle_source", "oracle_price", "delayed", "target_session", "model_label", "model_weights",
     "fair_price", "band_lo", "band_hi", "r_hat", "anchor_session", "anchor_close", "anchor_close_adj",
     "anchor_provisional", "dividend", "flags",
 ]

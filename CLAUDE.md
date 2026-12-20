@@ -12,8 +12,8 @@ A paper-trading service, separate from the Aureous platform (which runs on Hyper
 ## Phases
 
 0. **Backtest** on free data: predicted vs real ASX opens, compared with a previous-close baseline and an index-only baseline. *(done)*
-1. Live fair price service. *(current phase)*
-2. Order book and bots.
+1. Live fair price service. *(done)*
+2. Order book and bots. *(current phase)*
 3. Perps: margin, mark price, funding, liquidations.
 4. Refinements.
 
@@ -33,6 +33,14 @@ Do not start a later phase until the user asks for it.
 - **08:00 snapshot in the southern summer.** From November to early March, 16:00 New York is exactly 08:00 Sydney. The backtest counts a bar that closes at the snapshot instant as visible. The live service takes its 08:00 mark at **08:01 Sydney**, so the official New York close has printed.
 - **Ridge alpha** is chosen by walk-forward CV inside each training window. Do not go back to a fixed alpha.
 - **Alpha grid.** Phase 0 keeps 0.1 to 1000. Its edge-hitting is a known issue recorded in the report, and widening it there would be tuning on test results. From Phase 1 on the grid is **0.01 to 10000**, fixed in advance.
+
+## Decisions (2026-12-20, after Phase 1)
+
+1. **Live marks** are 22:01, 07:01 and 08:01 (one minute after the hour, so the bar closing on the hour has printed), then 09:50 and 09:59.
+2. **Band shape** stays as calibrated: zero at the close, square-root growth to the 22:00 band, linear between marks, held after 09:59.
+3. **Model blend.** After each mark the outgoing snapshot model hands over to the incoming one linearly over 15 minutes (09:50 to 09:59: over the 9-minute gap). Both are applied to the same drivers at t, so no look-ahead; at a mark instant the value is still the Phase 0 prediction.
+4. **Dividends** for live come from the hand-kept `data/corporate_actions.csv`; without an entry the record is flagged `dividend_source: none`. No paid dividend source.
+5. **Auto-start** (Windows Task Scheduler) is left for later.
 
 ## Hard rules
 

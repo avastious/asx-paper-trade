@@ -48,7 +48,8 @@ Phase 1 is a local service that publishes each stock's fair price and 80% band a
 - `C_adj` is the previous official close, net of any dividend or split effective on the target session.
 - `r_hat` comes from the Phase 0 ridge model for one snapshot, applied to driver log returns since the 16:10 anchor (14:10 after an early close).
 - At instant t the service uses the model of the next live mark. The marks are 22:01 on the previous evening, then 07:01, 08:01, 09:50 and 09:59.
-- 08:01 is the user's decision, so that the 16:00 New York close has printed. I applied the same one-minute rule to 22:01 and 07:01, because an hourly bar also closes exactly at those hours (decision 1 below).
+- 08:01 is the user's decision, so that the 16:00 New York close has printed. The same one-minute rule applies to 22:01 and 07:01, because an hourly bar also closes exactly at those hours (user decision 1).
+- **Blend (user decision 3).** After each mark the outgoing model hands over to the incoming one linearly over 15 minutes (09:50 to 09:59: over the 9-minute gap): `r_hat = (1 - w) r_out(x_t) + w r_in(x_t)`, both on the drivers visible at t. At a mark instant w = 0, so the replay match below is unchanged. Records carry `model_weights`.
 - Data counts only if its event time is strictly before t (the bar's close time, not its start).
 
 **Refit.** The models for the next session are fitted once that session's final daily bars are in the cache, about 16:40 Sydney (anchor + 30 minutes). This works as in Phase 0:
@@ -115,15 +116,35 @@ These edges are the intercept-only and OLS limits, so a wider grid could change 
    - Without an entry, an ex-dividend morning is not adjusted (`dividend_source: none`), so the fair price will be about one dividend too high.
    - Replays use the cached ex-date amounts, which is allowed because they are announced in advance.
 2. **Splits.** The cache was downloaded already split-adjusted. After a future split, the appended bars would be on a different scale, and that ticker's cache needs a one-off re-download. The anchor itself can be rescaled through `split_ratio` in the manual file.
-3. **The model switches at marks.** The price can step when the next model takes over: median 1.8 bps, 90th percentile 10 bps, maximum 80 bps per step in the backfill. The largest steps are at 22:01, where the heavily shrunk 22:00 model hands over to the 07:00 model. Blending coefficients between marks would smooth this (decision 3).
+3. **The model switches at marks** (resolved by the blend, user decision 3). Largest one-minute move per stock-mark from the mark to 16 minutes after it, 12 replayed target sessions, 720 stock-marks (`uv run python -m oracle.blend_stats`):
+
+   | handover | unblended: median / p90 / max bps | blended: median / p90 / max bps |
+   |---|---|---|
+   | all | 0.79 / 8.20 / 79.61 | 0.05 / 0.55 / 5.31 |
+   | 22:01 | 2.72 / 19.77 / 79.61 | 0.18 / 1.32 / 5.31 |
+   | 07:01 | 1.51 / 7.47 / 68.79 | 0.10 / 0.50 / 4.59 |
+   | 08:01 | 1.42 / 7.69 / 59.38 | 0.09 / 0.51 / 3.96 |
+   | 09:50 | 0.00 / 0.00 / 0.00 | 0.00 / 0.00 / 0.00 |
+
+   The 09:50 and 09:59 models see the same bars, so that handover never stepped. The minute before each mark, where the bar closing on the hour becomes visible, is a driver move and is not smoothed (up to 125 bps at 08:00 on a big US close). `tests/test_model_blend.py` caps every one-minute move at the drivers' own move plus the model gap divided by the blend length.
 4. **The 08:01 mark depends on Yahoo publishing the 08:00 bar within about 30 seconds.** If it is late, that mark misses the close. The record's `drivers_asof` shows which bar was used.
 5. **Early-close anchors.** After an early close, the live path anchors at 14:10, but its training rows (built by the Phase 0 code) still use 16:10 for those two days a year.
 6. **Corrections are not refitted.** Yahoo corrections that arrive after the 16:40 final fetch are picked up by the next fetch, but the night's models are not refitted.
 7. **US holidays and half days are not modelled in the staleness check.** On a US holiday, BHP and RMD may be flagged stale.
 8. **The 2027 holidays follow the usual rules.** Check them against ASX's published 2027 calendar, Anzac Day especially. The calendar raises an error after 2027 rather than guessing.
-9. **The service runs in the foreground.** Nothing starts it at login. Windows Task Scheduler would do that, but it is a machine setup step left to you.
+9. **The service runs in the foreground.** Nothing starts it at login. Windows Task Scheduler would do that; the user left it for later (decision 5).
 
-## Decisions needed
+## Decisions made (2026-12-20)
+
+1. 22:01 and 07:01 marks kept, same one-minute rule as 08:01.
+2. Calibrated band shape kept.
+3. Blend between models over about 15 minutes after each mark (done, see known issue 3).
+4. Hand-kept `data/corporate_actions.csv` with the `dividend_source` flag kept. No paid dividend source.
+5. Task Scheduler auto-start left for later.
+
+Paid data and services are ruled out for good (CLAUDE.md), so item 5 of the original list below is closed: free proxies stay.
+
+## Decisions needed (as asked at the end of Phase 1)
 
 1. **22:01 and 07:01 marks.** I extended the 08:01 rule (one minute after the hour) to the 22:00 and 07:00 marks. Is that OK, or should they stay on the hour?
 2. **Band shape.** Currently the band is zero at the close, grows to the calibrated 22:00 band, then follows the calibrated open-band per mark. The alternative is pure diffusion: grow monotonically to the morning band.

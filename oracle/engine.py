@@ -29,7 +29,9 @@ from config.live import (
 )
 from config.universe import US_LISTINGS
 from fairvalue.adjustments import adjusted_previous_close
-from fairvalue.live import ModelSet, band_offsets_at, live_features, model_label_at, refit
+from fairvalue.live import (
+    ModelSet, band_offsets_at, blended_prediction, live_features, model_label_at, model_weights_at, refit,
+)
 from oracle.marketdata import MarketData, Quote
 from session.state import (
     SessionState, live_mark_instants, prev_trading_day, session_state, session_times, sydney_date,
@@ -49,6 +51,7 @@ class FairPrice:
     delayed: bool = False
     target_session: date | None = None
     model_label: str | None = None
+    model_weights: dict = field(default_factory=dict)
     fair_price: float | None = None
     band_lo: float | None = None
     band_hi: float | None = None
@@ -184,8 +187,13 @@ class FairPriceEngine:
         if bad:
             fp.flags.append("missing_driver_data:" + ",".join(bad))
             feats = {k: (v if np.isfinite(v) else 0.0) for k, v in feats.items()}
-        fp.model_label, fp.alpha = label, model.alpha
-        fp.r_hat = model.predict(feats)
+        weights = {lb: w for lb, w in model_weights_at(at, marks).items() if lb in models}
+        if label not in weights:  # a blend partner is missing: incoming model alone
+            weights = {label: 1.0}
+        total = sum(weights.values())
+        weights = {lb: w / total for lb, w in weights.items()}
+        fp.model_label, fp.alpha, fp.model_weights = label, model.alpha, weights
+        fp.r_hat = blended_prediction(models, weights, feats)
         lo, hi = band_offsets_at(at, anchor_time, marks, {lb: (m.band_lo, m.band_hi) for lb, m in models.items()})
         fp.fair_price = fp.anchor_close_adj * float(np.exp(fp.r_hat))
         fp.band_lo = fp.anchor_close_adj * float(np.exp(fp.r_hat + lo))
