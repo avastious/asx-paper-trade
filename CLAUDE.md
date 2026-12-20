@@ -38,12 +38,12 @@ Do not start a later phase until the user asks for it.
 
 - **Time.** Do all time maths in UTC. Store timestamps as tz-aware UTC and convert only at the edges, using `zoneinfo` (`Australia/Sydney`, `America/New_York`). Never use naive datetimes, fixed UTC offsets or `pytz`. Sydney and New York change daylight saving on different dates, so the gap between them is not constant; get session times from the zone, never hard-code them as UTC. `tzdata` is a dependency because Windows has no system tz database.
 - **No look-ahead in backtests.** A prediction for a snapshot time may use only data timestamped strictly before that snapshot. Use the bar's *close* time, not its open time; Yahoo labels hourly bars by their start time. Rolling-model fits use only days before the prediction day. Dividends are known in advance (announced ex-dates), but prices are not.
-- **Paid data feeds are the user's decision.** Use free sources (yfinance) by default. Never sign up for, buy or add a paid feed (IRESS, Refinitiv, ASX data, Databento, etc.). If something needs one, say so and stop.
+- **No paid services, ever (standing rule, 2026-12-20).** The user will not pay for anything: no paid data feeds (SPI, minute data, IRESS, Refinitiv, ASX data, Databento, etc.), paid APIs, hosting or subscriptions, now or in later phases. Never sign up for, buy or add one. If a step seems to need one, find a free workaround (free sources such as yfinance, proxies, coarser data, hand-maintained files, simulation), use it, and note the trade-off in the report.
 - Paper trading only. No real-money order routing.
 
 ## Known data facts (checked 2026-12-20, yfinance 1.9.0)
 
-- Yahoo has **no SPI 200 futures** (no daily or hourly data for AP=F, YAP=F, SPI200=F, etc.; symbol search finds nothing). Phase 0 uses ES=F, AUD/USD and the US listings as overnight index proxies. A real SPI feed is a paid-data decision for the user.
+- Yahoo has **no SPI 200 futures** (no daily or hourly data for AP=F, YAP=F, SPI200=F, etc.; symbol search finds nothing). Phase 0 uses ES=F, AUD/USD and the US listings as overnight index proxies. A paid SPI feed is ruled out; keep using free proxies.
 - ASX daily bars come back tz-aware in Australia/Sydney and include dividends; `^AXJO` also has hourly bars, during ASX hours only.
 - Yahoo serves hourly bars for only about the last 730 days. Futures (ES/HG/GC/CL) come back in America/New_York and AUDUSD=X in Europe/London. Convert everything to UTC as soon as it is ingested.
 - Yahoo's opening price for ASX stocks is not guaranteed to be the auction price. Treat it as approximate and flag days where it looks wrong.
