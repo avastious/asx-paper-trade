@@ -1,0 +1,27 @@
+[project]
+name = "asx-perps"
+version = "0.1.0"
+description = "ASX 24/7 paper market: overnight fair price, bot market makers and paper perps for ASX stocks"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "yfinance==1.9.0",
+    "pandas==3.1.2",
+    "numpy==2.5.5",
+    "scikit-learn==1.10.0",
+    "matplotlib==3.11.2",
+    "tzdata==2026.6",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
