@@ -1,4 +1,4 @@
-﻿# ASX 24/7 paper market (asx-perps)
+# ASX 24/7 paper market (asx-perps)
 
 A paper-trading service, separate from the Aureous platform (which runs on Hyperliquid markets), where individual ASX stocks trade 24/7 as perpetuals. Full build plan: "ASX 24/7 paper market: after-hours fair price build plan", https://claude.ai/artifact/XGxDMe6mvHkeFRh5pKh56S
 
@@ -12,7 +12,7 @@ A paper-trading service, separate from the Aureous platform (which runs on Hyper
 ## Phases
 
 0. **Backtest** on free data: predicted vs real ASX opens, compared with a previous-close baseline and an index-only baseline. *(done)*
-1. Live fair price service.
+1. Live fair price service. *(current phase)*
 2. Order book and bots.
 3. Perps: margin, mark price, funding, liquidations.
 4. Refinements.
