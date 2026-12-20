@@ -50,8 +50,8 @@ def synthetic_hourly(rng):
 def predictions_at(daily, hourly, label, target_day):
     cal = build_calendar(list(daily.index))
     frame = build_stock_frame(daily, cal, hourly, label, us_listing="BHP")
-    preds = predict_all_methods(frame, window=WINDOW, alpha=10.0)
-    return {name: p.loc[target_day, ["pred", "lo", "hi"]].to_numpy(dtype=float) for name, p in preds.items()}
+    preds = predict_all_methods(frame, window=WINDOW)  # ridge alpha by walk-forward CV
+    return {name: p.loc[target_day, ["pred", "lo", "hi", "alpha"]].to_numpy(dtype=float) for name, p in preds.items()}
 
 
 def perturb_after(daily, hourly, target_day, snap, rng):
@@ -82,7 +82,7 @@ def test_prediction_unchanged_when_future_data_perturbed(label):
 
     assert set(base) == set(after) and len(base) >= 4
     for name in base:
-        assert np.all(np.isfinite(base[name])), name
+        assert np.all(np.isfinite(base[name][:3])), name
         np.testing.assert_allclose(after[name], base[name], rtol=0, atol=1e-12, err_msg=name)
 
 

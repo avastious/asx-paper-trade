@@ -10,7 +10,7 @@ import pandas as pd  # noqa: E402
 
 from backtest.methods import METHODS  # noqa: E402
 from backtest.metrics import BPS, evaluate  # noqa: E402
-from config.universe import ASX_INDEX, ASX_STOCKS, SNAPSHOTS  # noqa: E402
+from config.universe import ASX_INDEX, ASX_STOCKS, LOW_CONFIDENCE_SNAPSHOTS, RIDGE_ALPHAS, SNAPSHOTS  # noqa: E402
 from ingest.quality import flag_suspicious_opens  # noqa: E402
 
 SUBSETS = {
@@ -28,9 +28,14 @@ def metrics_table(preds: pd.DataFrame) -> pd.DataFrame:
     for (snap, method), g in preds.groupby(["snapshot", "method"]):
         for subset, select in SUBSETS.items():
             s = g[np.asarray(select(g), dtype=bool)]
-            rows.append({"snapshot": snap, "method": method, "subset": subset,
-                         **evaluate(s["actual"], s["pred"], s["lo"], s["hi"])})
+            row = {"snapshot": snap, "method": method, "subset": subset,
+                   **evaluate(s["actual"], s["pred"], s["lo"], s["hi"])}
+            if "lo_insample" in s:
+                inside = (s["actual"] >= s["lo_insample"]) & (s["actual"] <= s["hi_insample"])
+                row["coverage_80_insample"] = inside.mean() if len(s) else np.nan
+            rows.append(row)
     out = pd.DataFrame(rows)
+    out["confidence"] = ["low" if s in LOW_CONFIDENCE_SNAPSHOTS else "normal" for s in out["snapshot"]]
     out["snapshot"] = pd.Categorical(out["snapshot"], SNAP_ORDER, ordered=True)
     out["method"] = pd.Categorical(out["method"], METHODS, ordered=True)
     return out.sort_values(["subset", "snapshot", "method"]).reset_index(drop=True)
@@ -61,10 +66,37 @@ def headline(table: pd.DataFrame, subset: str) -> pd.DataFrame:
 
 
 def _fmt(table: pd.DataFrame, subset: str) -> str:
-    t = table[table["subset"] == subset][
-        ["snapshot", "method", "n", "mae_bps", "rmse_bps", "r2_vs_zero", "hit_rate", "n_hit_eval", "coverage_80"]
-    ]
+    cols = ["snapshot", "confidence", "method", "n", "mae_bps", "rmse_bps", "r2_vs_zero", "hit_rate",
+            "n_hit_eval", "coverage_80", "coverage_80_insample"]
+    t = table[table["subset"] == subset][[c for c in cols if c in table]]
     return markdown_table(t)
+
+
+def alpha_distribution(preds: pd.DataFrame) -> pd.DataFrame:
+    """Share of model predictions per chosen ridge alpha, by snapshot."""
+    m = preds[preds["method"] == "model"]
+    counts = pd.crosstab(m["snapshot"], m["alpha"].round(3), normalize="index")
+    counts.columns = [f"a={c:g}" for c in counts.columns]
+    return counts.reindex([s for s in SNAP_ORDER if s in counts.index]).round(3)
+
+
+def band_diagnostics(preds: pd.DataFrame) -> pd.DataFrame:
+    """Model coverage by band source (stock / group / insample) and snapshot."""
+    m = preds[preds["method"] == "model"].copy()
+    m["inside"] = (m["actual"] >= m["lo"]) & (m["actual"] <= m["hi"])
+    m["width_bps"] = (m["hi"] - m["lo"]) * BPS
+    out = m.groupby(["snapshot", "band_source"], observed=True).agg(
+        n=("inside", "size"), coverage_80=("inside", "mean"), mean_width_bps=("width_bps", "mean")
+    )
+    return out.round(3).reset_index()
+
+
+def coverage_by_stock(preds: pd.DataFrame) -> pd.DataFrame:
+    m = preds[preds["method"] == "model"].copy()
+    m["inside"] = (m["actual"] >= m["lo"]) & (m["actual"] <= m["hi"])
+    m["inside_insample"] = (m["actual"] >= m["lo_insample"]) & (m["actual"] <= m["hi_insample"])
+    return m.pivot_table(index="stock", columns="snapshot", values=["inside", "inside_insample"],
+                         aggfunc="mean", observed=True).round(3)
 
 
 def markdown_table(df: pd.DataFrame, digits: int = 3) -> str:
@@ -137,6 +169,11 @@ def write_outputs(preds: pd.DataFrame, daily: dict, out_dir: Path) -> None:
         t.to_csv(out_dir / f"{name}.csv", index=False)
     tests = pd.concat([paired_day_test(clean, "model", b) for b in ["prev_close_adj", "index_only"]])
     tests.to_csv(out_dir / "paired_tests.csv", index=False)
+    alphas = alpha_distribution(clean)
+    alphas.to_csv(out_dir / "alpha_distribution.csv")
+    bands = band_diagnostics(clean)
+    bands.to_csv(out_dir / "band_diagnostics.csv", index=False)
+    coverage_by_stock(clean).to_csv(out_dir / "coverage_by_stock.csv")
     flags = flag_summary(daily)
     flags.to_csv(out_dir / "data_quality_flags.csv", index=False)
     per_stock = (
@@ -165,6 +202,14 @@ def write_outputs(preds: pd.DataFrame, daily: dict, out_dir: Path) -> None:
         "",
         "Paired day-level tests (negative mean_diff = model better):",
         tests.round(2).to_string(index=False),
+        "",
+        "Low-confidence snapshots: " + "; ".join(f"{k}: {v}" for k, v in LOW_CONFIDENCE_SNAPSHOTS.items()),
+        "",
+        f"Chosen ridge alpha (walk-forward CV, grid {[round(a, 3) for a in RIDGE_ALPHAS]}), share of predictions:",
+        alphas.to_string(),
+        "",
+        "Model band coverage by band source:",
+        bands.to_string(index=False),
     ]
     for subset in SUBSETS:
         summary += ["", f"## stocks clean, subset={subset}", _fmt(tables["metrics_stocks_clean"], subset)]

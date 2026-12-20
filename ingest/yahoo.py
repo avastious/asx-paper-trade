@@ -1,13 +1,16 @@
 """Yahoo Finance download with on-disk caching. Every timestamp becomes UTC on ingest.
 
 Cached files live in data/ as CSV. A cached file is always used if present; the
-network is touched only when it is missing (or refresh=True).
+network is touched only when it is missing (or refresh=True); with offline=True a
+missing file raises instead of downloading.
 """
+from datetime import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from config.universe import HOURLY_SESSION_CLOSE
 from fairvalue.features import with_close_times
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -33,12 +36,16 @@ def _standard_columns(raw: pd.DataFrame) -> pd.DataFrame:
     return df[[c for c in _RENAME.values() if c in df]]
 
 
-def hourly_bars_from_yahoo(raw: pd.DataFrame) -> pd.DataFrame:
-    """Hourly bars indexed by UTC start time, with a close_time column."""
+def hourly_bars_from_yahoo(raw: pd.DataFrame, session_close: tuple[str, time] | None = None) -> pd.DataFrame:
+    """Hourly bars indexed by UTC start time, with a close_time column.
+
+    session_close: (IANA zone, local close time) for instruments whose last bar of
+    the day is cut short by the session close (US listings); None for futures/FX.
+    """
     df = _standard_columns(raw)
     df.index = _utc_index(raw.index)
     df.index.name = "start_utc"
-    return with_close_times(df[~df.index.duplicated(keep="last")])
+    return with_close_times(df[~df.index.duplicated(keep="last")], session_close)
 
 
 def daily_bars_from_yahoo(raw: pd.DataFrame) -> pd.DataFrame:
@@ -64,21 +71,27 @@ def _download(ticker: str, period: str, interval: str) -> pd.DataFrame:
     return raw
 
 
-def _load_or_fetch(kind: str, ticker: str, period: str, interval: str, refresh: bool) -> pd.DataFrame:
+def _load_or_fetch(
+    kind: str, ticker: str, period: str, interval: str, refresh: bool, offline: bool = False
+) -> pd.DataFrame:
     path = _cache_path(kind, ticker)
     if path.exists() and not refresh:
         raw = pd.read_csv(path, index_col=0)
         raw.index = pd.to_datetime(raw.index, utc=True)  # stored as ISO UTC
         return raw
+    if offline:
+        raise FileNotFoundError(f"offline mode: no cached {kind} data for {ticker} at {path}")
     raw = _download(ticker, period, interval)
     path.parent.mkdir(parents=True, exist_ok=True)
     raw.set_axis(_utc_index(raw.index)).to_csv(path)
     return raw
 
 
-def fetch_daily(ticker: str, period: str, refresh: bool = False) -> pd.DataFrame:
-    return daily_bars_from_yahoo(_load_or_fetch("daily", ticker, period, "1d", refresh))
+def fetch_daily(ticker: str, period: str, refresh: bool = False, offline: bool = False) -> pd.DataFrame:
+    return daily_bars_from_yahoo(_load_or_fetch("daily", ticker, period, "1d", refresh, offline))
 
 
-def fetch_hourly(ticker: str, period: str, refresh: bool = False) -> pd.DataFrame:
-    return hourly_bars_from_yahoo(_load_or_fetch("hourly", ticker, period, "1h", refresh))
+def fetch_hourly(ticker: str, period: str, refresh: bool = False, offline: bool = False) -> pd.DataFrame:
+    """Hourly bars; US listings get their last bar of the day capped at the 16:00 New York close."""
+    raw = _load_or_fetch("hourly", ticker, period, "1h", refresh, offline)
+    return hourly_bars_from_yahoo(raw, HOURLY_SESSION_CLOSE.get(ticker))

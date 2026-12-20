@@ -1,8 +1,12 @@
 """Overnight driver features: log return of each driver from the anchor to a snapshot.
 
 Hourly bars are indexed by their START time in UTC (Yahoo's labelling). A bar is
-usable at instant t only if its close time (start + 1h) is at or before t.
+usable at instant t only if its close time (start + 1h, or the session close for US
+listings when that comes first) is at or before t.
 """
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
+
 import numpy as np
 import pandas as pd
 
@@ -14,11 +18,32 @@ def _require_utc(index: pd.Index) -> None:
         raise ValueError("hourly bars must be indexed by tz-aware UTC start times")
 
 
-def with_close_times(bars: pd.DataFrame) -> pd.DataFrame:
-    """Return a sorted copy of `bars` with a `close_time` column (start + bar length)."""
+def session_close_utc(starts: pd.DatetimeIndex, tz_name: str, close: time) -> pd.DatetimeIndex:
+    """UTC instant of the local session close on each bar's local trading date (via zoneinfo)."""
+    zone = ZoneInfo(tz_name)
+    local_dates = starts.tz_convert(zone).date
+    by_date = {
+        d: pd.Timestamp(datetime.combine(d, close, tzinfo=zone)).tz_convert("UTC") for d in set(local_dates)
+    }
+    return pd.DatetimeIndex([by_date[d] for d in local_dates]).as_unit(starts.unit)
+
+
+def with_close_times(bars: pd.DataFrame, session_close: tuple[str, time] | None = None) -> pd.DataFrame:
+    """Return a sorted copy of `bars` with a `close_time` column.
+
+    close_time = start + bar length, capped at the local session close when
+    `session_close` = (IANA zone, local close time) is given. The cap matters for
+    US listings, whose last bar starts at 15:30 New York and ends at the 16:00 close.
+    A bar starting at or after the session close (pre/post market) is left uncapped.
+    """
     _require_utc(bars.index)
     out = bars.sort_index().copy()
-    out["close_time"] = out.index + pd.Timedelta(hours=HOURLY_BAR_LENGTH_HOURS)
+    close_time = out.index + pd.Timedelta(hours=HOURLY_BAR_LENGTH_HOURS)
+    if session_close is not None and len(out):
+        cap = session_close_utc(out.index, *session_close)
+        in_session = out.index < cap
+        close_time = close_time.where(~(in_session & (cap < close_time)), cap)
+    out["close_time"] = close_time
     return out
 
 
