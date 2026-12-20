@@ -133,7 +133,17 @@ LEARNING_FLOW_NORM_NOTIONAL = 250_000.0
 # ---------------------------------------------------------------------------
 MARKET_HTTP_HOST = "127.0.0.1"
 MARKET_HTTP_PORT = 8766
-ORACLE_STALE_SECONDS = 180          # older oracle output: bots pull quotes, new orders are refused
+# Phase 1 publishes every 60 s. Output older than ORACLE_STALE_SECONDS (one missed publish
+# plus 30 s) is stale: at this one threshold the bots pull their quotes AND new orders are
+# refused, and perp marks, funding samples and liquidations pause (fix after Phase 3; was 180).
+ORACLE_STALE_SECONDS = 90
+# Phase 1 fetch failures (latest.json "feed"; rule in engine/feed.py). Live mode only:
+#   failing  no fetch has succeeded for FEED_FAILING_AFTER_MINUTES -> every stock as stale;
+#            a stock's own fetch failing that long -> that stock as stale;
+#   degraded a stock's own fetch failing, or a driver failing while its oracle is the model
+#            -> its sigma x FEED_DEGRADED_SIGMA_MULT (band and bot spreads widen).
+FEED_FAILING_AFTER_MINUTES = 30
+FEED_DEGRADED_SIGMA_MULT = 1.5
 STATE_SAVE_EVERY_SECONDS = 10
 
 # ---------------------------------------------------------------------------

@@ -33,14 +33,19 @@ their own bots (same parameters) and margin accounts:
   POST /perp/cancel    {"account": "alice", "order_id": 123}
   POST /perp/margin    {"account": "alice", "ticker": "BHP.AX", "amount": 500}   isolated margin +/-
 
-If the oracle output is older than ORACLE_STALE_SECONDS the bots pull their quotes and
-new orders are refused (no reference) until it is fresh again; perp marks, funding
-samples and liquidations pause. State is saved to data/market/state.json and
+If the oracle output is older than ORACLE_STALE_SECONDS (90 s: one missed Phase 1 publish
+plus 30 s) the bots pull their quotes and new orders are refused (no reference) until it
+is fresh again; perp marks, funding samples and liquidations pause. Phase 1 fetch
+failures (latest.json "feed") are judged by engine/feed.py: a degraded feed widens the
+affected stocks' sigma (band and bot spreads), a failing one counts as a stale oracle,
+for every stock or just the one whose own fetch is failing. The status is on /health,
+/reference and /perp/reference. State is saved to data/market/state.json and
 data/market/perps/state.json every few seconds and on exit; trades go to
 data/market/trades/ and data/market/perps/trades/. Paper money only: nothing is routed anywhere.
 """
 import argparse
 import json
+from dataclasses import replace
 import threading
 import time as _time
 from functools import lru_cache
@@ -53,15 +58,15 @@ import pandas as pd
 from bots.avellaneda import BotParams
 from bots.marketmaker import MarketMakerBot
 from config.market import (
-    BOT_REFRESH_SECONDS, BOTS, LEARNING_WEIGHT, MARKET_HTTP_HOST, MARKET_HTTP_PORT, MARKET_TICKERS,
-    ORACLE_STALE_SECONDS, STATE_SAVE_EVERY_SECONDS, USER_STARTING_CASH,
+    BOT_REFRESH_SECONDS, BOTS, FEED_DEGRADED_SIGMA_MULT, LEARNING_WEIGHT, MARKET_HTTP_HOST, MARKET_HTTP_PORT,
+    MARKET_TICKERS, ORACLE_STALE_SECONDS, STATE_SAVE_EVERY_SECONDS, USER_STARTING_CASH,
 )
 from config.perps import INSURANCE_ACCOUNT, PERP_STARTING_CASH
 from engine.exchange import Exchange
+from engine.feed import feed_health, ticker_feed_status
 from engine.funding import funding_rate
 from engine.perps import ISO_SEP, PerpExchange
 from engine.reference import daytime_sigma, reference_from_record
-from session.policy import policy
 from ingest.yahoo import DATA_DIR
 from session.state import sydney_date, to_utc
 
@@ -112,6 +117,10 @@ class MarketService:
         self.oracle_mtime = None
         self.oracle_generated_at: pd.Timestamp | None = None
         self.oracle_stale = True
+        self.oracle_stale_reason: str | None = "no_oracle_yet"
+        self.feed: dict | None = None
+        self.feed_health: dict = feed_health(None, self.clock())
+        self.feed_status: dict[str, str] = {}          # ticker -> ok / degraded / failing
         self._records: list = []
         if any(p.name in self.exchange.accounts for p in self.bot_params):
             self._make_bots({})
@@ -145,6 +154,7 @@ class MarketService:
             return   # half-written file: try again next tick
         self.oracle_mtime = mtime
         self.oracle_generated_at = to_utc(pd.Timestamp(payload["generated_at"]))
+        self.feed = payload.get("feed")
         self._records = [r for r in payload.get("prices", []) if r.get("ticker") in self.tickers]
 
     def tick(self, now=None) -> None:
@@ -152,8 +162,17 @@ class MarketService:
         now = to_utc(now if now is not None else self.clock())
         with self.lock:
             self._read_oracle()
-            stale = self.oracle_generated_at is None or \
-                (now - self.oracle_generated_at).total_seconds() > ORACLE_STALE_SECONDS
+            self.feed_health = feed_health(self.feed, now)
+            if self.oracle_generated_at is None:
+                reason = "no_oracle_yet"
+            elif (now - self.oracle_generated_at).total_seconds() > ORACLE_STALE_SECONDS:
+                reason = "oracle_file_old"
+            elif self.feed_health["status"] == "failing":
+                reason = "feed_failing"
+            else:
+                reason = None
+            stale = reason is not None
+            self.oracle_stale_reason = reason
             if stale:
                 if not self.oracle_stale or self.exchange.refs or self.perps.refs:
                     for b in self.bots + self.perp_bots:
@@ -164,17 +183,28 @@ class MarketService:
                         self.perps.mark_oracle_stale(tk)
                     self.refs = {}
                 self.oracle_stale = True
+                self.feed_status = {tk: "failing" for tk in self.tickers} if reason == "feed_failing" else {}
                 self.perps.step(now)          # funding settles on the hour (no samples: rate 0)
                 return
             self.oracle_stale = False
             day = sydney_date(now)
             for rec in self._records:
-                ref = reference_from_record(rec, self.day_sigma(rec["ticker"], day))
+                tk, source = rec["ticker"], rec.get("oracle_source") or ""
+                status = self.feed_status[tk] = ticker_feed_status(self.feed_health, tk, source, now)
+                if status == "failing":       # this stock's own feed: as a stale oracle
+                    for b in self.bots + self.perp_bots:
+                        b.pull(tk)
+                    self.exchange.clear_reference(tk)
+                    self.perps.mark_oracle_stale(tk)
+                    self.refs.pop(tk, None)
+                    continue
+                ref = reference_from_record(rec, self.day_sigma(tk, day))
                 if ref is not None:
+                    if status == "degraded":
+                        ref = replace(ref, sigma=ref.sigma * FEED_DEGRADED_SIGMA_MULT)
                     self.refs[ref.ticker] = ref
                     self.exchange.set_reference(ref.ticker, ref.price, ref.sigma, now, ref.state.value)
-                    self.perps.update_oracle(ref.ticker, ref.price, ref.sigma, now, ref.state,
-                                             rec.get("oracle_source") or "")
+                    self.perps.update_oracle(ref.ticker, ref.price, ref.sigma, now, ref.state, source)
             if not self.bots and self.refs:
                 self._make_bots({tk: r.price for tk, r in self.refs.items()})
             if not self.perp_bots and self.refs:
@@ -203,7 +233,12 @@ class MarketService:
                     return 200, {"now": now.isoformat(), "oracle_file": str(self.oracle_file),
                                  "oracle_generated_at": None if self.oracle_generated_at is None
                                  else self.oracle_generated_at.isoformat(),
-                                 "oracle_stale": self.oracle_stale, "tickers_live": len(x.refs),
+                                 "oracle_stale": self.oracle_stale, "oracle_stale_reason": self.oracle_stale_reason,
+                                 "oracle_stale_after_seconds": ORACLE_STALE_SECONDS,
+                                 "feed": self.feed_health,
+                                 "tickers_by_feed_status": {st: sorted(t for t, v in self.feed_status.items() if v == st)
+                                                            for st in ("degraded", "failing")},
+                                 "tickers_live": len(x.refs),
                                  "accounts": len(x.accounts), "open_orders": len(x.open_orders),
                                  "bots": [b.name for b in self.bots], "paper_only": True,
                                  "perps": {"tickers_live": len(self.perps.refs),
@@ -211,8 +246,8 @@ class MarketService:
                                            "open_orders": len(self.perps.open_orders),
                                            "insurance_value": self._insurance_value()}}
                 if url.path == "/reference":
-                    return 200, {tk: {**r, "as_of": r["as_of"].isoformat()} for tk in x.refs
-                                 if (r := x.reference(tk)) is not None}
+                    return 200, {tk: {**r, "as_of": r["as_of"].isoformat(), "feed_status": self.feed_status.get(tk, "ok")}
+                                 for tk in x.refs if (r := x.reference(tk)) is not None}
                 if url.path == "/book":
                     tk = q.get("ticker")
                     if tk not in x.books:
@@ -296,12 +331,12 @@ class MarketService:
             out = {}
             for tk, o in px.oracle.items():
                 r = px.reference(tk)
-                pol = policy(o["state"])
                 samples = px.funding.samples.get(tk, [])
                 out[tk] = {"oracle": o["price"], "oracle_source": o["source"], "oracle_stale": o["stale"],
                            "state": o["state"], "mark": px.mark(tk), "sigma": o["sigma"],
                            "band_lo": None if r is None else r["band_lo"], "band_hi": None if r is None else r["band_hi"],
-                           "max_leverage": pol.max_leverage, "maintenance_rate": pol.maintenance_rate,
+                           "max_leverage": px.max_leverage_of(tk), "maintenance_rate": px.maintenance_rate_of(tk),
+                           "leverage_phase": px.ramps[tk].phase, "feed_status": self.feed_status.get(tk, "ok"),
                            "liquidations_paused": px.liquidations_paused(tk, now),
                            "in_open_handover": tk in px.trackers and px.trackers[tk].in_handover(now),
                            "funding_estimate_hourly": funding_rate(samples) if samples else None,

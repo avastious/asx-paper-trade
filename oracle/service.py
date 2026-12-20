@@ -11,8 +11,11 @@ computes every ticker's fair price / oracle price (oracle/engine.py) and publish
 <out> is data/live for the live service and data/replay for cache replays.
 
 Yahoo hiccups: a failed fetch keeps the last good data; the output carries the
-feed status and per-driver staleness flags. After 3 failed ticks in a row the
-service backs off for 15 minutes instead of retrying every minute.
+feed status and per-driver staleness flags. feed.failures lists every driver or
+ticker whose latest fetch failed, with when its failures began ("since"), and is
+cleared name by name on success; the market judges it (engine/feed.py). After 3
+failed ticks in a row the service backs off for 15 minutes instead of retrying
+every minute.
 Halts: list tickers in <out>/halted.json (e.g. ["BHP.AX"]) to freeze them at the
 last published value; remove them to resume.
 """
@@ -93,7 +96,8 @@ class Publisher:
         self.replay = replay
         self.feed = {"mode": "replay" if replay else ("live" if fetcher is not None else "offline"),
                      "last_ok": None, "last_error": None, "last_error_at": None, "consecutive_errors": 0,
-                     "last_driver_fetch": None, "last_daily_fetch": None, "backoff_until": None}
+                     "last_driver_fetch": None, "last_daily_fetch": None, "backoff_until": None,
+                     "failures": {}}
         self._last_driver_fetch = None
         self._last_daily_fetch = None
         self._final_attempts: dict = {}
@@ -113,9 +117,17 @@ class Publisher:
             return True
         return all(day in self.data.daily[tk].index for tk in self.engine.tickers)
 
-    def _record_error(self, now: pd.Timestamp, err: Exception) -> None:
-        self.feed["last_error"] = f"{type(err).__name__}: {err}"[:300]
+    def _record_error(self, now: pd.Timestamp, err: Exception, name: str | None = None, kind: str = "") -> None:
+        msg = f"{type(err).__name__}: {err}"[:300]
+        self.feed["last_error"] = msg
         self.feed["last_error_at"] = _iso(now)
+        if name is not None:
+            prev = self.feed["failures"].get(name)
+            self.feed["failures"][name] = {"kind": kind, "since": prev["since"] if prev else _iso(now),
+                                           "last_error_at": _iso(now), "error": msg}
+
+    def _record_ok(self, name: str) -> None:
+        self.feed["failures"].pop(name, None)
 
     def _fetch(self, now: pd.Timestamp) -> None:
         backoff = self.feed["backoff_until"]
@@ -129,9 +141,10 @@ class Publisher:
                 attempts += 1
                 try:
                     self.data.hourly[name] = self.updater.update_hourly(name, now)
+                    self._record_ok(name)
                 except Exception as err:  # noqa: BLE001 - any Yahoo failure keeps the last good data
                     errors += 1
-                    self._record_error(now, err)
+                    self._record_error(now, err, name, "driver")
         if daily_due(now, self._last_daily_fetch, self._have_latest_final(now), self.engine.schedule):
             self._last_daily_fetch = now
             self.feed["last_daily_fetch"] = _iso(now)
@@ -147,9 +160,10 @@ class Publisher:
                         self.engine.quotes[tk] = quote
                     elif tk in self.engine.quotes and self.engine.quotes[tk].session_date != sydney_date(now):
                         del self.engine.quotes[tk]
+                    self._record_ok(tk)
                 except Exception as err:  # noqa: BLE001
                     errors += 1
-                    self._record_error(now, err)
+                    self._record_error(now, err, tk, "daily")
         if attempts == 0:
             return
         if errors < attempts:

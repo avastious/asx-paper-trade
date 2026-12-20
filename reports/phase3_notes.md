@@ -230,7 +230,7 @@ ADL is exercised only by the unit tests: ranking, bankruptcy price, deleveraging
    - ADL: ranked by PnL % × leverage, bots as 1x.
 6. **Stale oracle.** Liquidations and mark updates pause while the oracle is stale.
 
-## Decisions needed
+## Decisions needed (answered 2026-12-20; see the next section)
 
 1. **The state-change rule.** Keep it, or soften it? The simulation shows the cost: liquidation clusters at 16:11 and Saturday 00:00. Softer options:
    - grandfather open positions until they are reduced;
@@ -240,3 +240,73 @@ ADL is exercised only by the unit tests: ranking, bankruptcy price, deleveraging
 3. **The max leverage table, funding cap and fee levels.** These are paper first guesses.
 4. **House bots and the fund.** Should house bots pay fees into the fund, and should they be ADL counterparties?
 5. **Aureous's real margin spec.** If it becomes available, replace the stand-in.
+
+## After Phase 3: user decisions and fixes (milestone D, 2026-12-20)
+
+Results tables above are from the original Phase 3 run. This section records what changed after the user's answers, and the re-run.
+
+### Decisions (also in CLAUDE.md)
+
+1. **Leverage drops are phased in** (`engine/margin.LeverageRamp`, `LEVERAGE_DROP_PHASE_SECONDS` in `config/perps.py`).
+   - **New risk** is capped at the new max at once (an order that would need more than 5x after 16:11 is refused).
+   - **Maintenance** moves linearly *in the rate* from the old rate to the new one over the 30 minutes after the change: 5% → 10% from 16:11 to 16:41; 10% → 16.7% from Saturday 00:00 to 00:30.
+   - **Where else it applies:** every drop in a stock's max leverage, whatever the cause: weekday holidays at 00:00 (5x → 3x), a halt (10x or 5x → 3x), the early-close days (14:11), and the Phase 4 announcement cuts. A further drop during a ramp starts from the rate in force at that moment.
+   - **Rises are instant** (Monday 00:00 3x → 5x, the open 5x → 10x, a halt lifted). A rise adds no risk.
+   - **Why after the change, not before.** Unscheduled drops (halts, announcements) cannot be anticipated, so one rule covers every case; and the first 30 minutes after the close are when the overnight band is narrowest.
+   - The phase state is saved with the perps (`ramps` in `data/market/perps/state.json`) and shown in `/perp/reference` and `/perp/account` (`leverage_phase`, `maintenance_rate`, `maintenance_leverage`).
+2. **5x holds after the open** until the oracle has switched to a real ASX price for that stock. `session/policy.max_leverage_for(state, source)` caps max leverage at `MODEL_ORACLE_MAX_LEVERAGE` (5) while the source is `model`, `hold_auction` or `hold_awaiting_open_print`. The step up to 10x is **instant** when the delayed open print arrives (the 90 s open-handover pause on liquidations still applies). This closes known issue 3.
+3. **Parameters kept:** the leverage table, funding cap 0.1%/h and divisor 8, fees 4.5 / 1.5 bps. A test pins them.
+4. **House bots** pay no fees (`HOUSE_BOTS_PAY_FEES = False`) and are not ADL counterparties (`HOUSE_BOTS_IN_ADL = False`).
+   - ADL ranks only users. What no user can take (only bots hold the other side) goes to the insurance fund at the bankruptcy price, so the house absorbs it. The fund's own positions are deleveraged against users only; the rest stays with the fund and is unwound through the book. No empty ADL events are logged.
+   - Conservation still holds exactly (tests: `tests/test_phase3_decisions.py`, the random path in `tests/test_liquidations.py`, both simulations).
+5. **Margin model:** the Hyperliquid stand-in stays.
+
+### Fixes
+
+- **Stale feed.** `ORACLE_STALE_SECONDS` is now **90 s** (was 180). Phase 1 publishes every 60 s, so this is one missed publish plus 30 s; the bots' quotes are pulled within about 30 s of a missed publish.
+  - **One threshold.** At 90 s the bots pull their quotes **and** new orders are refused, and perp marks, funding samples and liquidations pause. A separate, later order-refusal threshold would leave a window where users trade on a stale band with no house liquidity, so there is one threshold, not two.
+  - **Headroom.** A Phase 1 tick takes 0.06 s of compute at 15 stocks (measured offline), plus up to about 15 s when Yahoo fetches are due, so the normal age of the file stays under about 75 s. The daily refit takes about 13 s at 15 stocks. The wider universe in Phase 4 has to keep this headroom (see `reports/phase4_notes.md`).
+  - `/health` shows `oracle_stale_reason`: `oracle_file_old`, `feed_failing` or `no_oracle_yet`.
+- **Phase 1 fetch failures reach the market.**
+  - **Phase 1** (`oracle/service.py`) now writes `feed.failures` into `latest.json` (and its `/health`): every driver (`"kind": "driver"`) or ticker (`"kind": "daily"`) whose latest fetch failed, with `since` (when its run of failures began), `last_error_at` and the error. Each entry is cleared when that name's next fetch succeeds.
+  - **The market** judges it with one rule (`engine/feed.py`), in live mode only:
+    - **feed `ok`:** nothing is failing.
+    - **feed `degraded`:** something is failing, but some fetch succeeded less than 30 minutes ago (`FEED_FAILING_AFTER_MINUTES`).
+    - **feed `failing`:** nothing has been fetched successfully for 30 minutes. **Every stock is treated as stale**, as for an old file.
+    - **Per stock:** `failing` if the feed is failing or the stock's own fetch has failed for 30 minutes (that stock alone is pulled); `degraded` if its own fetch is failing, or a driver is failing while its oracle is the model; otherwise `ok`.
+    - **Degraded** multiplies the stock's sigma by `FEED_DEGRADED_SIGMA_MULT` (1.5), so its price band and the bots' spreads widen.
+  - **Where it shows:** `/health` (`feed` with status, reason, last_ok age and the failures, and `tickers_by_feed_status`), and `feed_status` per stock on `/reference` and `/perp/reference`.
+  - Offline and replay output, and output with no `feed` block, are not judged.
+- **Test account.** `e2e_alice` was removed from `data/market/state.json` (local only; `data/` is git-ignored). It held 10 BHP.AX and A$99,412.60 after two trades with `mm_core`. Both trades were reversed on `mm_core` (back to flat, cash 0) and the two lines removed from `data/market/trades/2026-12-20.jsonl`, which then held nothing else, so the file was deleted. It had no open orders, and there was no perp state. A backup is outside the repo, in the session scratchpad.
+
+### Re-run: liquidation bunching before and after the phase-in
+
+The same 12-day replay, seed 7. "Drop" means 16:11 (10x → 5x) or Saturday 00:00 (5x → 3x).
+
+| | default before | default after | stress before | stress after |
+|---|---|---|---|---|
+| events: partial / partial backstop / full backstop / ADL | 9 / 2 / 0 / 0 | 12 / 0 / 0 / 0 | 54 / 4 / 2 / 0 | 74 / 1 / 0 / 0 |
+| liquidated notional | A$0.63m | A$0.48m | A$4.42m | A$3.41m |
+| median notional per event | A$47k | A$36k | A$61k | A$45k |
+| at the drop step itself | 9 | **0** | 50 | **0** |
+| 0 to 30 min after a drop | 0 | 11 | 1 | 51 |
+| 30 to 60 min after | 1 | 1 | 0 | 6 |
+| other times | 1 | 0 | 9 | 18 |
+| most events in one minute | 3 | 2 | 14 | **5** |
+| minutes after the drop (min / median / max, within 60 min) | 0 / 0 / 50 | 13 / 26 / 30 | 0 / 0 / 18 | 3 / 24 / 58 |
+| fees to the fund (bots now pay none) | A$0.77m | A$0.63m | A$0.83m | A$0.67m |
+| insurance fund end | A$1.77m | A$1.63m | A$0.88m | A$0.67m |
+| traders who lost a whole position / top-ups | 0 / 0 | 0 / 0 | 2 / 5 | 0 / 3 |
+| ADL | 0 | 0 | 0 | 0 |
+| conservation | exact | exact | exact | exact |
+
+- **No liquidation now happens at the drop instant.** They spread over the 30-minute ramp, mostly in its second half, where the rate passes each account's level.
+- **More events, each smaller.** Accounts are now trimmed in several partial steps as the rate rises, instead of one larger cut. Total notional is lower, and the stress run has no full backstops and one thin-book backstop (was 2 and 4).
+- **Caveat.** The 16:11 clusters are partly a replay artefact: the replay holds the open print all day, so the day's move lands at 16:11 (known issue 4). The phase-in now keeps maintenance at 5% at that jump, which also helps here.
+- The committed stress chart (`reports/phase3_sample_stress_insurance_liquidations.png`) is the new run. The before runs are kept locally in `reports/output/phase3_sim*_before_phasein/`.
+
+### Known issues added
+
+- **The house absorbs ADL residue.** With bots exempt from ADL, a bankrupt position that only bots hold the other side of goes to the insurance fund even when it cannot pay, so the fund can go negative until it unwinds. ADL never triggered in either run.
+- **Fund income is lower** without bot fees (about A$0.14m to 0.16m less over 12 days); it now comes from users only.
+- **One threshold for the whole oracle file.** A Phase 1 tick that blocks for more than about 30 s (a slow Yahoo round, the daily refit at a larger universe) makes the whole market stale for a moment. Phase 4 has to keep ticks short.
