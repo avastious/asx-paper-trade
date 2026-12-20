@@ -1,4 +1,4 @@
-"""End-to-end Phase 0 backtest: `uv run python -m backtest.run [--offline | --refresh] [--fixed-alpha A]`.
+"""End-to-end Phase 0 backtest: `uv run python -m backtest.run [--offline | --refresh] [--fixed-alpha A] [--grid phase1]`.
 
 Loads cached Yahoo data (downloading only what is missing, or nothing with
 --offline), builds features for every stock and snapshot, runs the model and
@@ -14,6 +14,7 @@ import pandas as pd
 from backtest.dataset import build_stock_frame
 from backtest.methods import METHODS, predict_all_methods
 from backtest.report import write_outputs
+from config.live import LIVE_RIDGE_ALPHAS
 from config.universe import (
     ASX_INDEX, ASX_STOCKS, BAND_GROUPS, BAND_LOOKBACK_DAYS, BAND_MIN_GROUP, BAND_MIN_STOCK,
     DAILY_PERIOD, HOURLY_DRIVERS, HOURLY_PERIOD, RIDGE_ALPHAS, SNAPSHOTS, TRAIN_WINDOW_DAYS, US_LISTINGS,
@@ -75,13 +76,16 @@ def main() -> None:
     parser.add_argument("--offline", action="store_true", help="never touch the network; fail if a cache file is missing")
     parser.add_argument("--fixed-alpha", type=float, default=None,
                         help="ablation: fixed ridge alpha instead of walk-forward CV")
+    parser.add_argument("--grid", choices=["phase0", "phase1"], default="phase0",
+                        help="ridge alpha grid: phase0 (0.1-1000, the Phase 0 results) or phase1 (0.01-10000)")
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR, help="output directory")
     args = parser.parse_args()
     if args.refresh and args.offline:
         parser.error("--refresh and --offline are mutually exclusive")
 
     daily, hourly = load_data(args.refresh, args.offline)
-    alphas = RIDGE_ALPHAS if args.fixed_alpha is None else (args.fixed_alpha,)
+    grid = RIDGE_ALPHAS if args.grid == "phase0" else LIVE_RIDGE_ALPHAS
+    alphas = grid if args.fixed_alpha is None else (args.fixed_alpha,)
     preds = build_predictions(daily, hourly, TRAIN_WINDOW_DAYS, alphas)
     write_outputs(preds, daily, args.out)
 

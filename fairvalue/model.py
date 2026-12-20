@@ -130,13 +130,17 @@ def rolling_predictions(
     fitter: Fitter,
     window: int,
     band: tuple[float, float] = BAND_QUANTILES,
+    rows: np.ndarray | None = None,
 ) -> pd.DataFrame:
-    """Out-of-sample prediction and band for every row with finite features and a full window."""
+    """Out-of-sample prediction and band for every row with finite features and a full window.
+
+    rows: optional row positions to predict (others stay NaN); default all rows.
+    """
     n = len(y)
     out = np.full((n, 5), np.nan)
     usable_pos = np.flatnonzero(usable)
     predictable = np.isfinite(X).all(axis=1)
-    for i in range(n):
+    for i in range(n) if rows is None else rows:
         n_before = np.searchsorted(usable_pos, i)  # usable rows strictly before i
         if not predictable[i] or n_before < window:
             continue
