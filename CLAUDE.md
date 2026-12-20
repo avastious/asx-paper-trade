@@ -48,7 +48,7 @@ Do not start a later phase until the user asks for it.
 2. **γ for `mm_deep` and `mm_wide`** is 60 and 120 (was 15 and 10): the same γ/κ as `mm_core`, so their inventory skew as a share of their half-spread matches `mm_core`'s at every limit use and σ. Before/after in `reports/phase2_notes.md`.
 3. **Daytime spread** stays at about 24 bps.
 4. **Price band** stays at 3σ with a 25 bps floor.
-5. **Auctions** are not decided: don't build them; trading stays continuous.
+5. **Auctions: decided, none (2026-12-20).** The paper book trades continuously 24/7, with no opening or closing auctions of its own. The session states named after ASX's real auctions still set the oracle source, bot spreads and leverage.
 
 ## Hard rules
 

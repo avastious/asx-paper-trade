@@ -213,7 +213,7 @@ The plan allowed using Aureous's matching engine if it has one. That would need 
    - Spreads and tracking by state are unchanged to within 1 bps (continuous median spread 23.4 bps). Results: `reports/output/phase2_sim/` (after) and `reports/output/phase2_sim_gamma_before/` (before); the committed chart `reports/phase2_sample_pnl_inventory.png` is the new run.
 3. **Daytime spread stays at about 24 bps** (the honest uncertainty of a 20-minute-delayed price).
 4. **Price band stays at 3σ with a 25 bps floor.**
-5. **Auctions: not decided, not built.** Trading stays continuous 24/7.
+5. **Auctions: decided, none (2026-12-20).** The book trades continuously 24/7, with no opening or closing auctions.
 
 ## End-to-end run (2026-12-20, live, against the running Phase 1 service)
 
