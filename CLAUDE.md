@@ -1,4 +1,4 @@
-# ASX 24/7 paper market (asx-perps)
+﻿# ASX 24/7 paper market (asx-perps)
 
 A paper-trading service, separate from the Aureous platform (which runs on Hyperliquid markets), where individual ASX stocks trade 24/7 as perpetuals. Full build plan: "ASX 24/7 paper market: after-hours fair price build plan", https://claude.ai/artifact/XGxDMe6mvHkeFRh5pKh56S
 
@@ -11,7 +11,7 @@ A paper-trading service, separate from the Aureous platform (which runs on Hyper
 
 ## Phases
 
-0. **Backtest** on free data: predicted vs real ASX opens, compared with a previous-close baseline and an index-only baseline. *(current phase)*
+0. **Backtest** on free data: predicted vs real ASX opens, compared with a previous-close baseline and an index-only baseline. *(done)*
 1. Live fair price service.
 2. Order book and bots.
 3. Perps: margin, mark price, funding, liquidations.
@@ -27,6 +27,12 @@ Do not start a later phase until the user asks for it.
 - Model: rolling 250-day ridge regression of close-to-open returns, using ex-dividend-adjusted closes.
 - Report: MAE and RMSE in bps, R-squared, direction hit rate and 80% band coverage, split into normal days, ex-dividend days and Mondays. Compare against both baselines.
 - Write the tests for time zone and dividend logic **first**, then the code.
+
+## Decisions (2026-12-20, after the Phase 0 cleanup)
+
+- **08:00 snapshot in the southern summer.** From November to early March, 16:00 New York is exactly 08:00 Sydney. The backtest counts a bar that closes at the snapshot instant as visible. The live service takes its 08:00 mark at **08:01 Sydney**, so the official New York close has printed.
+- **Ridge alpha** is chosen by walk-forward CV inside each training window. Do not go back to a fixed alpha.
+- **Alpha grid.** Phase 0 keeps 0.1 to 1000. Its edge-hitting is a known issue recorded in the report, and widening it there would be tuning on test results. From Phase 1 on the grid is **0.01 to 10000**, fixed in advance.
 
 ## Hard rules
 
@@ -44,7 +50,7 @@ Do not start a later phase until the user asks for it.
 
 ## Layout
 
-`ingest/` data fetch and caching · `fairvalue/` fair-price models · `session/` session state machine and trading calendar · `oracle/` oracle/index price · `engine/` order book, margin, funding, liquidations · `bots/` market makers · `backtest/` Phase 0 harness and reports · `config/` tickers, session times, parameters · `tests/` pytest. Cached raw data goes in `data/`, which git ignores.
+`ingest/` data fetch and caching Â· `fairvalue/` fair-price models Â· `session/` session state machine and trading calendar Â· `oracle/` oracle/index price Â· `engine/` order book, margin, funding, liquidations Â· `bots/` market makers Â· `backtest/` Phase 0 harness and reports Â· `config/` tickers, session times, parameters Â· `tests/` pytest. Cached raw data goes in `data/`, which git ignores.
 
 ## Commands
 
