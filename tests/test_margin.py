@@ -252,3 +252,19 @@ def test_conservation_over_random_trading():
     total_value = sum(x.value(a) for a in x.accounts)
     assert total_value == pytest.approx(x.deposits_units / 1000, abs=1e-6)
     assert x.fees_units > 0
+
+
+def test_free_margin_is_value_minus_initial_even_with_negative_cash():
+    """Found writing the API: a cross long is bought with cash, so cash goes negative while
+    value stays positive. Free margin for an isolated top-up is value - initial, not cash."""
+    x = make_x()
+    quote(x)
+    quote(x, tk="CBA.AX", bid=149.99, ask=150.01)
+    x.open_margin_account("erin", 20_000.0)
+    x.set_leverage("erin", "BHP.AX", 10)
+    assert x.place("erin", "BHP.AX", "buy", 2_000, T0, order_type="market").ok
+    assert x.accounts["erin"].cash_units < 0
+    r = x.place_perp("erin", "CBA.AX", "sell", 20, T0, order_type="market", leverage=5, isolated=True)
+    assert r.ok
+    assert x.add_isolated_margin("erin", "CBA.AX", 100.0) is None
+    assert x.add_isolated_margin("erin", "CBA.AX", -50.0) is None

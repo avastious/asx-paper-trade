@@ -2,9 +2,10 @@
 liquidation engine in engine/perps.py).
 
 Below maintenance (value at the MARK, never the last trade): cancel the account's orders,
-close through the book just enough to restore value >= 1.25 x maintenance (partial).
-At or below 2/3 of maintenance, or if the book cannot take it: the insurance fund takes
-the rest over at the mark, keeping any margin left and paying any deficit. If the fund
+close through the book just enough to restore value >= 1.25 x maintenance (partial); what
+a thin book cannot take, the insurance fund takes over at the mark. At or below 2/3 of
+maintenance the fund takes every position over at the mark, keeping any margin left and
+paying any deficit. If the fund
 cannot pay, ADL: the positions are closed against the opposite side at the bankruptcy
 price, ranked by unrealised PnL % x leverage (house bots count as 1x). The fund unwinds
 what it took over through the book; if its own value goes negative its positions are
@@ -249,3 +250,20 @@ def test_conservation_with_funding_liquidations_and_adl():
     assert x.liquidation_log, "the path should liquidate someone"
     assert x.funding_log
     assert sum(x.value(a) for a in x.accounts) == pytest.approx(x.deposits_units / 1000, abs=1e-6)
+
+
+def test_thin_book_backstop_takes_only_the_unfilled_part():
+    """Found in the Phase 3 simulation: a partial liquidation the book cannot absorb (thin
+    weekend book) must not forfeit the whole account. While the account is above 2/3 of
+    maintenance the fund takes over only the unfilled part, at the mark."""
+    x = make()
+    at(x, 50.0, T0)
+    long_alice(x)
+    at(x, 46.9, T0 + 60 * S, depth=100)                        # only 100 shares bid
+    ev = x.liquidation_log[-1]
+    assert ev["kind"] == "partial_backstop"
+    q = x.accounts["alice"].positions[TK]
+    taken = x.accounts[INSURANCE_ACCOUNT].positions[TK]
+    assert 0 < q < 1_900 - 100 and taken > 0 and q + taken + 100 == 1_900
+    assert not x.below_maintenance("alice") and x.value("alice") > 3_000
+    conserved(x)

@@ -53,8 +53,10 @@ FUNDING_CAP_PER_HOUR = 0.001        # 0.1% per hour
 # --- liquidations -------------------------------------------------------------------------------
 # Below maintenance: cancel the account's orders, then close through the book (market,
 # inside the band) just enough that value >= (1 + LIQ_TARGET_BUFFER) * maintenance.
-# If value <= BACKSTOP_FRACTION * maintenance, or the book cannot take it, the insurance
-# fund takes over the rest at the mark (keeping any margin left; paying any deficit).
+# If the book cannot take all of it while value is still above BACKSTOP_FRACTION *
+# maintenance, the insurance fund takes over just the unfilled part at the mark. At or
+# below BACKSTOP_FRACTION * maintenance the fund takes over every position at the mark,
+# keeping any margin left and paying any deficit.
 # If the fund cannot pay, the positions are auto-deleveraged (ADL) against the opposite
 # side at the bankruptcy price, most profitable and most leveraged first.
 LIQ_TARGET_BUFFER = 0.25

@@ -66,7 +66,7 @@ Do not start a later phase until the user asks for it.
 
 ## Layout
 
-`ingest/` data fetch and caching · `fairvalue/` fair-price models · `session/` session state machine and trading calendar · `oracle/` live fair-price engine, publisher service (`oracle.service`) and morning charts (`oracle.chart`) · `engine/` paper exchange (order book, accounts, oracle reference), market service (`engine.service`) and simulation (`engine.sim`); later margin, funding, liquidations · `bots/` Avellaneda-Stoikov market makers · `backtest/` Phase 0 harness and reports · `config/` tickers, session times, parameters · `tests/` pytest. Cached raw data goes in `data/`, which git ignores; the live service writes to `data/live/` and cache replays to `data/replay/`. Phase 1 settings (calendar, session times, open schedule, live marks, alpha grid) are in `config/live.py`; notes in `reports/phase1_notes.md`. Phase 2 settings (price steps, band, bots, per-state parameters, simulation) are in `config/market.py`; the market service writes to `data/market/` and the simulation to `data/sim/`; notes in `reports/phase2_notes.md`.
+`ingest/` data fetch and caching · `fairvalue/` fair-price models · `session/` session state machine, trading calendar and per-state policy (`session/policy.py`) · `oracle/` live fair-price engine, publisher service (`oracle.service`) and morning charts (`oracle.chart`) · `engine/` paper exchange (order book, accounts, oracle reference), market service (`engine.service`) and simulation (`engine.sim`); perps: margin maths (`engine/margin.py`), mark price (`engine/mark.py`), funding (`engine/funding.py`), perp exchange with liquidations, insurance fund and ADL (`engine/perps.py`) and perp simulation (`engine.perp_sim`) · `bots/` Avellaneda-Stoikov market makers · `backtest/` Phase 0 harness and reports · `config/` tickers, session times, parameters · `tests/` pytest. Cached raw data goes in `data/`, which git ignores; the live service writes to `data/live/` and cache replays to `data/replay/`. Phase 1 settings (calendar, session times, open schedule, live marks, alpha grid) are in `config/live.py`; notes in `reports/phase1_notes.md`. Phase 2 settings (price steps, band, bots, per-state parameters, simulation) are in `config/market.py`; the market service writes to `data/market/` and the simulation to `data/sim/`; notes in `reports/phase2_notes.md`. The per-state table (oracle source, bot spreads, max leverage, liquidations) is `SESSION_POLICY` in `config/market.py`; Phase 3 settings (margin, fees, mark, funding, liquidations, perp simulation) are in `config/perps.py`; perps persist to `data/market/perps/`; notes in `reports/phase3_notes.md`.
 
 ## Commands
 
@@ -75,8 +75,9 @@ Do not start a later phase until the user asks for it.
 - Run a module: `uv run python -m backtest.<module>`
 - Fair-price service: `uv run python -m oracle.service` (live, http://127.0.0.1:8765/latest); `--once`, `--offline`, `--replay-from-cache START END`
 - Morning charts: `uv run python -m oracle.chart`
-- Paper market and bots: `uv run python -m engine.service` (reads `data/live/latest.json`, http://127.0.0.1:8766/health); `--once`
+- Paper market, perps and bots: `uv run python -m engine.service` (reads `data/live/latest.json`, http://127.0.0.1:8766/health, perps under `/perp/`); `--once`
 - Market simulation from the cache: `uv run python -m engine.sim --from 2026-12-07 --to 2026-12-18`
+- Perp simulation from the cache: `uv run python -m engine.perp_sim --from 2026-12-07 --to 2026-12-18`
 
 Python 3.12 (pinned in `.python-version`). Dependencies are pinned in `pyproject.toml` and `uv.lock`; `requirements.txt` is exported from the lock for pip users.
 

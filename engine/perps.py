@@ -27,7 +27,11 @@ Every transfer (trades, fees, funding, liquidation takeovers, ADL) moves integer
 units between accounts, and every long has a short, so the sum of all account values
 equals the sum of deposits exactly.
 """
+import json
 import math
+from pathlib import Path
+
+import pandas as pd
 
 from config.perps import (
     BACKSTOP_FRACTION, DEFAULT_LEVERAGE, HANDOVER_SECONDS, INSURANCE_ACCOUNT, INSURANCE_SEED_CASH,
@@ -76,6 +80,12 @@ class PerpExchange(Exchange):
         acct = super().open_account(account_id, kind, cash, positions, position_limits)
         self.deposits_units += acct.cash_units
         return acct
+
+    def deposit(self, account_id: str, amount: float) -> None:
+        """Add paper cash to an account (counted as a deposit)."""
+        units = round(float(amount) * UNITS_PER_DOLLAR)
+        self.accounts[account_id].cash_units += units
+        self.deposits_units += units
 
     def open_margin_account(self, account_id: str, cash: float) -> Account:
         if ISO_SEP in account_id:
@@ -188,7 +198,7 @@ class PerpExchange(Exchange):
         if value <= BACKSTOP_FRACTION * mm:
             self._backstop(acct_id, now, value, mm, held)
             return
-        closed_qty, closed_notional, short_fill = 0, 0.0, False
+        closed_qty, closed_notional, unfilled = 0, 0.0, {}
         for tk in sorted(held, key=lambda t: -abs(acct.positions[t]) * self._price_for(t)):
             v, m = self.value(acct_id), self.maintenance(acct_id)
             if v >= (1 + LIQ_TARGET_BUFFER) * m:
@@ -203,8 +213,21 @@ class PerpExchange(Exchange):
             filled = sum(t.qty for t in r.trades) if r.ok else 0
             closed_qty += filled
             closed_notional += sum(t.qty * t.price for t in r.trades) if r.ok else 0.0
-            short_fill |= filled < want
-        if self.value(acct_id) < self.maintenance(acct_id) and short_fill:
+            if filled < want:
+                unfilled[tk] = want - filled
+        if unfilled and self.value(acct_id) < self.maintenance(acct_id):
+            if self.value(acct_id) > BACKSTOP_FRACTION * self.maintenance(acct_id):
+                # thin book: the fund takes over only what the book could not, at the mark
+                for tk, n in unfilled.items():
+                    q = acct.positions.get(tk, 0)
+                    n = min(n, abs(q)) * (1 if q > 0 else -1)
+                    cash = round(n * self._price_for(tk) * UNITS_PER_DOLLAR)
+                    self._transfer_position(acct_id, INSURANCE_ACCOUNT, tk, n, cash)
+                    closed_qty += abs(n)
+                    closed_notional += abs(cash) / UNITS_PER_DOLLAR
+                self.liquidation_log.append(self._event(acct_id, now, "partial_backstop", value, mm, held,
+                                                        closed_qty, closed_notional))
+                return
             rest = [tk for tk, q in acct.positions.items() if q]
             self._backstop(acct_id, now, value, mm, rest, pre_closed=(closed_qty, closed_notional))
             return
@@ -409,6 +432,8 @@ class PerpExchange(Exchange):
         acct = self.accounts.get(account_id)
         if acct is None or acct.kind != "margin" or account_id in self.isolated:
             return OrderResult(ok=False, reason="unknown_account")
+        if isinstance(qty, float) and qty.is_integer():
+            qty = int(qty)
         target = account_id
         if isolated:
             if ticker not in self.books:
@@ -433,9 +458,10 @@ class PerpExchange(Exchange):
                           reduce_only=reduce_only)
 
     def _free_units(self, account_id: str) -> int:
-        """Cash (units) the cross account can move out without breaching its initial margin."""
+        """Cash (units) the cross account can move out without breaching its initial margin.
+        (Cash itself may be negative: a long position is bought with it.)"""
         free = self.value(account_id) - self.initial_required(account_id)
-        return max(0, min(self.accounts[account_id].cash_units, math.floor(free * UNITS_PER_DOLLAR)))
+        return max(0, math.floor(free * UNITS_PER_DOLLAR))
 
     def _move_cash(self, src: str, dst: str, units: int) -> None:
         self.accounts[src].cash_units -= units
@@ -452,8 +478,7 @@ class PerpExchange(Exchange):
                 return "insufficient_margin"
             self._move_cash(account_id, sub, units)
             return None
-        if self.value(sub) + units / UNITS_PER_DOLLAR < self.initial_required(sub) or \
-                self.accounts[sub].cash_units < -units:
+        if self.value(sub) + units / UNITS_PER_DOLLAR < self.initial_required(sub):
             return "insufficient_isolated_margin"
         self._move_cash(sub, account_id, -units)
         return None
@@ -554,3 +579,48 @@ class PerpExchange(Exchange):
 
     def net_positions(self) -> dict[str, int]:
         return {tk: sum(a.positions.get(tk, 0) for a in self.accounts.values()) for tk in self.tickers}
+
+    # --- persistence ------------------------------------------------------------------------------------
+
+    LOG_KEEP = 20_000
+
+    def state_dict(self) -> dict:
+        d = super().state_dict()
+        d["perp"] = {
+            "handover_seconds": self.handover_seconds, "mark_max_move": self.mark_max_move,
+            "deposits_units": self.deposits_units, "fees_units": self.fees_units,
+            "oracle": {tk: {**o, "as_of": o["as_of"].isoformat()} for tk, o in self.oracle.items()},
+            "marks": self.marks, "entry": self.entry, "lev": self.lev,
+            "isolated": {k: list(v) for k, v in self.isolated.items()}, "last_price": self.last_price,
+            "trackers": {tk: tr.state_dict() for tk, tr in self.trackers.items()},
+            "funding": {"hour": None if self.funding.hour is None else self.funding.hour.isoformat(),
+                        "samples": self.funding.samples,
+                        "last_sample": {tk: t.isoformat() for tk, t in self.funding.last_sample.items()}},
+            "funding_log": self.funding_log[-self.LOG_KEEP:], "liquidation_log": self.liquidation_log[-self.LOG_KEEP:],
+            "adl_log": self.adl_log[-self.LOG_KEEP:],
+        }
+        return d
+
+    @classmethod
+    def load_state(cls, store, path=None) -> "PerpExchange":
+        store = Path(store)
+        d = json.loads((Path(path) if path is not None else store / "state.json").read_text(encoding="utf-8"))
+        p = d["perp"]
+        x = cls(d["tickers"], store=store, insurance_cash=0.0, handover_seconds=p["handover_seconds"],
+                mark_max_move_bps_per_second=p["mark_max_move"], band_sigmas=d["band_sigmas"],
+                band_min_bps=d["band_min_bps"])
+        x._restore(d)
+        x.deposits_units, x.fees_units = p["deposits_units"], p["fees_units"]
+        x.oracle = {tk: {**o, "as_of": to_utc(pd.Timestamp(o["as_of"]))} for tk, o in p["oracle"].items()}
+        x.marks, x.entry, x.lev, x.last_price = dict(p["marks"]), p["entry"], p["lev"], dict(p["last_price"])
+        x.isolated = {k: tuple(v) for k, v in p["isolated"].items()}
+        for tk, t in p["trackers"].items():
+            tr = x.trackers[tk] = MarkTracker(handover_seconds=x.handover_seconds,
+                                              max_move_bps_per_second=x.mark_max_move)
+            tr.load(t)
+        f = p["funding"]
+        x.funding.hour = None if f["hour"] is None else to_utc(pd.Timestamp(f["hour"]))
+        x.funding.samples = {tk: list(v) for tk, v in f["samples"].items()}
+        x.funding.last_sample = {tk: to_utc(pd.Timestamp(t)) for tk, t in f["last_sample"].items()}
+        x.funding_log, x.liquidation_log, x.adl_log = p["funding_log"], p["liquidation_log"], p["adl_log"]
+        return x

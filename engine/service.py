@@ -16,10 +16,28 @@ on http://127.0.0.1:8766 (localhost only, standard library):
                    "type": "limit" | "market", "price": 45.12, "qty": 100}
   POST /cancel    {"account": "alice", "order_id": 123}
 
+Perps (Phase 3, engine/perps.py) run next to the spot market on their own books, with
+their own bots (same parameters) and margin accounts:
+
+  GET  /perp/reference                  oracle, mark, band, state, max leverage, funding estimate
+  GET  /perp/book?ticker=BHP.AX&depth=10
+  GET  /perp/trades?ticker=BHP.AX&limit=100
+  GET  /perp/account?id=alice           value, margin, positions (entry, mark, PnL, liq price), isolated
+  GET  /perp/funding?ticker=BHP.AX&limit=100   hourly funding history
+  GET  /perp/liquidations?limit=100     liquidation events and ADL fills
+  GET  /perp/insurance                  insurance fund value, cash and positions
+  POST /perp/accounts  {"id": "alice", "cash": 100000}
+  POST /perp/leverage  {"account": "alice", "ticker": "BHP.AX", "leverage": 5}
+  POST /perp/orders    {"account", "ticker", "side", "type", "price", "qty",
+                        "leverage": 5, "margin_mode": "cross" | "isolated", "reduce_only": false}
+  POST /perp/cancel    {"account": "alice", "order_id": 123}
+  POST /perp/margin    {"account": "alice", "ticker": "BHP.AX", "amount": 500}   isolated margin +/-
+
 If the oracle output is older than ORACLE_STALE_SECONDS the bots pull their quotes and
-new orders are refused (no reference) until it is fresh again. State is saved to
-data/market/state.json every few seconds and on exit; trades go to data/market/trades/.
-Paper money only: nothing is routed anywhere.
+new orders are refused (no reference) until it is fresh again; perp marks, funding
+samples and liquidations pause. State is saved to data/market/state.json and
+data/market/perps/state.json every few seconds and on exit; trades go to
+data/market/trades/ and data/market/perps/trades/. Paper money only: nothing is routed anywhere.
 """
 import argparse
 import json
@@ -38,8 +56,12 @@ from config.market import (
     BOT_REFRESH_SECONDS, BOTS, LEARNING_WEIGHT, MARKET_HTTP_HOST, MARKET_HTTP_PORT, MARKET_TICKERS,
     ORACLE_STALE_SECONDS, STATE_SAVE_EVERY_SECONDS, USER_STARTING_CASH,
 )
+from config.perps import INSURANCE_ACCOUNT, PERP_STARTING_CASH
 from engine.exchange import Exchange
+from engine.funding import funding_rate
+from engine.perps import ISO_SEP, PerpExchange
 from engine.reference import daytime_sigma, reference_from_record
+from session.policy import policy
 from ingest.yahoo import DATA_DIR
 from session.state import sydney_date, to_utc
 
@@ -77,6 +99,14 @@ class MarketService:
                 self.exchange.clear_reference(tk)
         else:
             self.exchange = Exchange(self.tickers, store=self.store)
+        self.perp_store = self.store / "perps"
+        if (self.perp_store / "state.json").exists():
+            self.perps = PerpExchange.load_state(self.perp_store)
+            for tk in list(self.perps.oracle):    # trade perps only on a fresh oracle
+                self.perps.mark_oracle_stale(tk)
+        else:
+            self.perps = PerpExchange(self.tickers, store=self.perp_store)
+        self.perp_bots: list[MarketMakerBot] = []
         self.bots: list[MarketMakerBot] = []
         self.refs = {}
         self.oracle_mtime = None
@@ -87,12 +117,20 @@ class MarketService:
             self._make_bots({})
             for b in self.bots:
                 b.pull()   # stale quotes from before the restart
+        if any(p.name in self.perps.accounts for p in self.bot_params):
+            self._make_perp_bots({})
+            for b in self.perp_bots:
+                b.pull()
 
     # --- oracle and bots --------------------------------------------------------------------
 
     def _make_bots(self, fair0: dict) -> None:
         self.bots = [MarketMakerBot(p, self.exchange, self.tickers, fair0, self.learning_weight)
                      for p in self.bot_params]
+
+    def _make_perp_bots(self, fair0: dict) -> None:
+        self.perp_bots = [MarketMakerBot(p, self.perps, self.tickers, fair0, self.learning_weight)
+                          for p in self.bot_params]
 
     def _read_oracle(self) -> None:
         try:
@@ -117,13 +155,16 @@ class MarketService:
             stale = self.oracle_generated_at is None or \
                 (now - self.oracle_generated_at).total_seconds() > ORACLE_STALE_SECONDS
             if stale:
-                if not self.oracle_stale or self.exchange.refs:
-                    for b in self.bots:
+                if not self.oracle_stale or self.exchange.refs or self.perps.refs:
+                    for b in self.bots + self.perp_bots:
                         b.pull()
                     for tk in list(self.exchange.refs):
                         self.exchange.clear_reference(tk)
+                    for tk in list(self.perps.oracle):
+                        self.perps.mark_oracle_stale(tk)
                     self.refs = {}
                 self.oracle_stale = True
+                self.perps.step(now)          # funding settles on the hour (no samples: rate 0)
                 return
             self.oracle_stale = False
             day = sydney_date(now)
@@ -132,16 +173,22 @@ class MarketService:
                 if ref is not None:
                     self.refs[ref.ticker] = ref
                     self.exchange.set_reference(ref.ticker, ref.price, ref.sigma, now, ref.state.value)
+                    self.perps.update_oracle(ref.ticker, ref.price, ref.sigma, now, ref.state,
+                                             rec.get("oracle_source") or "")
             if not self.bots and self.refs:
                 self._make_bots({tk: r.price for tk, r in self.refs.items()})
-            for b in self.bots:
+            if not self.perp_bots and self.refs:
+                self._make_perp_bots({tk: r.price for tk, r in self.refs.items()})
+            for b in self.bots + self.perp_bots:
                 for tk, ref in self.refs.items():
                     if tk in b.limits:
                         b.refresh(tk, ref, now)
+            self.perps.step(now)
 
     def save(self) -> None:
         with self.lock:
             self.exchange.save_state()
+            self.perps.save_state()
 
     # --- API ----------------------------------------------------------------------------------
 
@@ -158,7 +205,11 @@ class MarketService:
                                  else self.oracle_generated_at.isoformat(),
                                  "oracle_stale": self.oracle_stale, "tickers_live": len(x.refs),
                                  "accounts": len(x.accounts), "open_orders": len(x.open_orders),
-                                 "bots": [b.name for b in self.bots], "paper_only": True}
+                                 "bots": [b.name for b in self.bots], "paper_only": True,
+                                 "perps": {"tickers_live": len(self.perps.refs),
+                                           "margin_accounts": len(self.perps.margin_accounts()),
+                                           "open_orders": len(self.perps.open_orders),
+                                           "insurance_value": self._insurance_value()}}
                 if url.path == "/reference":
                     return 200, {tk: {**r, "as_of": r["as_of"].isoformat()} for tk in x.refs
                                  if (r := x.reference(tk)) is not None}
@@ -177,6 +228,8 @@ class MarketService:
                     if q.get("id") not in x.accounts:
                         return 404, {"error": "unknown account"}
                     return 200, x.account_view(q["id"])
+                if url.path.startswith("/perp/"):
+                    return self._perp_get(url.path, q, now)
                 return 404, {"error": "unknown endpoint"}
             if method == "POST":
                 body = body or {}
@@ -215,8 +268,123 @@ class MarketService:
                     except (TypeError, ValueError):
                         return 400, {"error": "need account and order_id"}
                     return 200, {"ok": x.cancel(body.get("account"), oid, now)}
+                if url.path.startswith("/perp/"):
+                    return self._perp_post(url.path, body, now)
                 return 404, {"error": "unknown endpoint"}
             return 405, {"error": "use GET or POST"}
+
+
+    # --- perp API ------------------------------------------------------------------------------
+
+    def _insurance_value(self) -> float | None:
+        try:
+            return self.perps.value(INSURANCE_ACCOUNT)
+        except KeyError:          # it holds a stock with no oracle yet (just restarted)
+            return None
+
+    def _perp_user(self, acct_id) -> str | None:
+        """Error text if `acct_id` is not a user's (cross) perp account."""
+        if not isinstance(acct_id, str) or acct_id not in self.perps.accounts:
+            return "unknown account"
+        if self.perps.accounts[acct_id].kind != "margin" or ISO_SEP in acct_id:
+            return "only user perp accounts can be used through the API"
+        return None
+
+    def _perp_get(self, path: str, q: dict, now) -> tuple[int, object]:
+        px = self.perps
+        if path == "/perp/reference":
+            out = {}
+            for tk, o in px.oracle.items():
+                r = px.reference(tk)
+                pol = policy(o["state"])
+                samples = px.funding.samples.get(tk, [])
+                out[tk] = {"oracle": o["price"], "oracle_source": o["source"], "oracle_stale": o["stale"],
+                           "state": o["state"], "mark": px.mark(tk), "sigma": o["sigma"],
+                           "band_lo": None if r is None else r["band_lo"], "band_hi": None if r is None else r["band_hi"],
+                           "max_leverage": pol.max_leverage, "maintenance_rate": pol.maintenance_rate,
+                           "liquidations_paused": px.liquidations_paused(tk, now),
+                           "in_open_handover": tk in px.trackers and px.trackers[tk].in_handover(now),
+                           "funding_estimate_hourly": funding_rate(samples) if samples else None,
+                           "next_funding": (now.floor("h") + pd.Timedelta(hours=1)).isoformat()}
+            return 200, out
+        if path == "/perp/book":
+            tk = q.get("ticker")
+            if tk not in px.books:
+                return 404, {"error": "unknown ticker", "tickers": px.tickers}
+            return 200, {"ticker": tk, "mark": px.mark(tk) if tk in px.oracle else None, **px.depth(tk, int(q.get("depth", 10)))}
+        if path == "/perp/trades":
+            return 200, [t.to_dict() for t in px.trades(q.get("ticker"), int(q.get("limit", 100)))]
+        if path in ("/perp/account", "/perp/positions"):
+            err = self._perp_user(q.get("id"))
+            if err:
+                return 404, {"error": err}
+            return 200, px.account_summary(q["id"])
+        if path == "/perp/funding":
+            rows = [r for r in px.funding_log if q.get("ticker") in (None, r["ticker"])]
+            return 200, rows[-int(q.get("limit", 100)):]
+        if path == "/perp/liquidations":
+            n = int(q.get("limit", 100))
+            return 200, {"liquidations": px.liquidation_log[-n:], "adl": px.adl_log[-n:]}
+        if path == "/perp/insurance":
+            ins = px.accounts[INSURANCE_ACCOUNT]
+            return 200, {"value": px.value(INSURANCE_ACCOUNT), "cash": ins.cash_units / 1000,
+                         "positions": {tk: v for tk, v in ins.positions.items() if v},
+                         "fees_collected": px.fees_units / 1000}
+        return 404, {"error": "unknown endpoint"}
+
+    def _perp_post(self, path: str, body: dict, now) -> tuple[int, object]:
+        px = self.perps
+        reserved = {p.name for p in self.bot_params} | {INSURANCE_ACCOUNT}
+        if path == "/perp/accounts":
+            acct = body.get("id")
+            if not isinstance(acct, str) or not acct or ISO_SEP in acct:
+                return 400, {"error": f"need a string id without {ISO_SEP!r}"}
+            if acct in px.accounts or acct in reserved:
+                return 409, {"error": "account exists or is reserved"}
+            try:
+                cash = float(body.get("cash", PERP_STARTING_CASH))
+            except (TypeError, ValueError):
+                return 400, {"error": "cash must be a number"}
+            if cash < 0:
+                return 400, {"error": "cash must be >= 0"}
+            px.open_margin_account(acct, cash)
+            return 200, px.account_summary(acct)
+        err = self._perp_user(body.get("account"))
+        if err:
+            return (403 if body.get("account") in reserved else 404), {"error": err}
+        acct = body["account"]
+        if path == "/perp/leverage":
+            reason = px.set_leverage(acct, body.get("ticker"), body.get("leverage"))
+            return 200, {"ok": reason is None, "reason": reason}
+        if path == "/perp/orders":
+            if any(k not in body for k in ("ticker", "side", "qty")):
+                return 400, {"error": "need account, ticker, side, qty (and price for a limit order)"}
+            mode = body.get("margin_mode", "cross")
+            if mode not in ("cross", "isolated"):
+                return 400, {"error": "margin_mode must be cross or isolated"}
+            r = px.place_perp(acct, body["ticker"], body["side"], body["qty"], now,
+                              order_type=body.get("type", "limit"), price=body.get("price"),
+                              leverage=body.get("leverage"), isolated=mode == "isolated",
+                              reduce_only=bool(body.get("reduce_only", False)))
+            return 200, {"ok": r.ok, "reason": r.reason, "order": None if r.order is None else r.order.to_dict(),
+                         "trades": [t.to_dict() for t in r.trades]}
+        if path == "/perp/cancel":
+            try:
+                oid = int(body.get("order_id"))
+            except (TypeError, ValueError):
+                return 400, {"error": "need account and order_id"}
+            o = px.open_orders.get(oid)
+            owner = None if o is None else o.account
+            ok = owner is not None and (owner == acct or owner.startswith(acct + ISO_SEP)) and px.cancel(owner, oid, now)
+            return 200, {"ok": bool(ok)}
+        if path == "/perp/margin":
+            try:
+                amount = float(body.get("amount"))
+            except (TypeError, ValueError):
+                return 400, {"error": "need account, ticker and a numeric amount"}
+            reason = px.add_isolated_margin(acct, body.get("ticker"), amount, now)
+            return 200, {"ok": reason is None, "reason": reason}
+        return 404, {"error": "unknown endpoint"}
 
 
 def start_http_server(svc: MarketService, host: str = MARKET_HTTP_HOST, port: int = MARKET_HTTP_PORT):

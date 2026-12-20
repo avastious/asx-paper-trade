@@ -503,16 +503,21 @@ class Exchange:
         store = Path(store)
         d = json.loads((Path(path) if path is not None else store / "state.json").read_text(encoding="utf-8"))
         x = cls(d["tickers"], d["band_sigmas"], d["band_min_bps"], store=store)
-        x.next_order_id, x.next_trade_id = d["next_order_id"], d["next_trade_id"]
+        x._restore(d)
+        return x
+
+    def _restore(self, d: dict) -> None:
+        """Accounts, open orders (with their time priority), references and ids from state_dict()."""
+        self.next_order_id, self.next_trade_id = d["next_order_id"], d["next_trade_id"]
+        self.accounts, self.open_by_account = {}, {}
         for a in d["accounts"]:
-            x.accounts[a["id"]] = Account(a["id"], a["kind"], a["cash_units"], dict(a["positions"]),
-                                          dict(a["position_limits"]))
-            x.open_by_account[a["id"]] = {}
+            self.accounts[a["id"]] = Account(a["id"], a["kind"], a["cash_units"], dict(a["positions"]),
+                                             dict(a["position_limits"]))
+            self.open_by_account[a["id"]] = {}
         for tk, r in d["refs"].items():
-            x.refs[tk] = {**r, "as_of": to_utc(pd.Timestamp(r["as_of"]))}
+            self.refs[tk] = {**r, "as_of": to_utc(pd.Timestamp(r["as_of"]))}
         for od in d["open_orders"]:   # in id order, so time priority is kept
             o = Order.from_dict(od)
-            x.books[o.ticker].add(o)
-            x.open_orders[o.id] = o
-            x.open_by_account[o.account].setdefault(o.ticker, set()).add(o.id)
-        return x
+            self.books[o.ticker].add(o)
+            self.open_orders[o.id] = o
+            self.open_by_account[o.account].setdefault(o.ticker, set()).add(o.id)
