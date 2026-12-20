@@ -50,13 +50,15 @@ Do not start a later phase until the user asks for it.
 
 ## Layout
 
-`ingest/` data fetch and caching Â· `fairvalue/` fair-price models Â· `session/` session state machine and trading calendar Â· `oracle/` oracle/index price Â· `engine/` order book, margin, funding, liquidations Â· `bots/` market makers Â· `backtest/` Phase 0 harness and reports Â· `config/` tickers, session times, parameters Â· `tests/` pytest. Cached raw data goes in `data/`, which git ignores.
+`ingest/` data fetch and caching · `fairvalue/` fair-price models · `session/` session state machine and trading calendar · `oracle/` live fair-price engine, publisher service (`oracle.service`) and morning charts (`oracle.chart`) · `engine/` order book, margin, funding, liquidations · `bots/` market makers · `backtest/` Phase 0 harness and reports · `config/` tickers, session times, parameters · `tests/` pytest. Cached raw data goes in `data/`, which git ignores; the live service writes to `data/live/` and cache replays to `data/replay/`. Phase 1 settings (calendar, session times, open schedule, live marks, alpha grid) are in `config/live.py`; notes in `reports/phase1_notes.md`.
 
 ## Commands
 
 - Install or update: `uv sync`
 - Tests: `uv run pytest`
 - Run a module: `uv run python -m backtest.<module>`
+- Fair-price service: `uv run python -m oracle.service` (live, http://127.0.0.1:8765/latest); `--once`, `--offline`, `--replay-from-cache START END`
+- Morning charts: `uv run python -m oracle.chart`
 
 Python 3.12 (pinned in `.python-version`). Dependencies are pinned in `pyproject.toml` and `uv.lock`; `requirements.txt` is exported from the lock for pip users.
 
