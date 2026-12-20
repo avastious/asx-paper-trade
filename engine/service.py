@@ -73,6 +73,8 @@ class MarketService:
         self.clock = lambda: pd.Timestamp.now(tz="UTC")
         if (self.store / "state.json").exists():
             self.exchange = Exchange.load_state(self.store)
+            for tk in list(self.exchange.refs):   # saved references are old: trade only on a fresh oracle
+                self.exchange.clear_reference(tk)
         else:
             self.exchange = Exchange(self.tickers, store=self.store)
         self.bots: list[MarketMakerBot] = []
@@ -115,7 +117,7 @@ class MarketService:
             stale = self.oracle_generated_at is None or \
                 (now - self.oracle_generated_at).total_seconds() > ORACLE_STALE_SECONDS
             if stale:
-                if not self.oracle_stale:
+                if not self.oracle_stale or self.exchange.refs:
                     for b in self.bots:
                         b.pull()
                     for tk in list(self.exchange.refs):

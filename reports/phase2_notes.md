@@ -180,7 +180,7 @@ The plan allowed using Aureous's matching engine if it has one. That would need 
 3. **The arbitrage model is one step late.** Bots refresh every second live, but in the one-minute simulation they re-quote once per step, after arbitrage. Pick-off risk is therefore overstated relative to live, although live the oracle also only moves every minute.
 4. **No auctions in the paper market.** Continuous matching runs 24/7, and the session state only changes how the bots quote and how σ is sourced. There is no uncrossing at 10:00 or 16:10.
 5. **The tick table was not checked online.** It is written from the published ASX table as I know it.
-6. **The live service is untested against a running Phase 1 service.** It is tested with a fake `latest.json`, and `--once` against the stale file in `data/live/` correctly reports the oracle as stale. Like Phase 1, it runs in the foreground with no auto-start.
+6. **Live run against Phase 1**: done, see "End-to-end run" below. Like Phase 1, the market service runs in the foreground with no auto-start.
 7. **Restarts.** Cash, positions and user limit orders (with their time priority) persist, and the bots re-quote. The decayed user-flow signal is not saved and restarts from zero, which has no effect at the default learning weight of 0.
 8. **^AXJO is not traded.** It is an index, so it stays an oracle row only.
 
@@ -214,3 +214,25 @@ The plan allowed using Aureous's matching engine if it has one. That would need 
 3. **Daytime spread stays at about 24 bps** (the honest uncertainty of a 20-minute-delayed price).
 4. **Price band stays at 3σ with a 25 bps floor.**
 5. **Auctions: not decided, not built.** Trading stays continuous 24/7.
+
+## End-to-end run (2026-12-20, live, against the running Phase 1 service)
+
+**Set-up.** `oracle.service` (live, port 8765, writing `data/live/latest.json`) and `engine.service` (port 8766) ran together from 21:46 to 22:02 Sydney on Sunday 20 Dec, so every stock was in the weekend state. Phase 1 fetched only new hourly driver bars, as it always does; no history was downloaded. Both were stopped by their own process IDs.
+
+**What worked.**
+- **Fresh oracle.** The market picked up each Phase 1 publish within a second. `oracle_generated_at` advanced every minute (10:47, 10:48, ... UTC) and all 15 stocks were live, with ^AXJO correctly left out.
+- **Session state.** Every stock read `weekend_holiday`. σ came from the Phase 1 band (47 to 123 bps), so the price band was ±142 to ±370 bps.
+- **Books.** All 15 books were two-sided, every price was on the 1-cent step, every bot price sat inside the band and the best bid and ask straddled the oracle. Weekend spreads were 78 to 136 bps (BHP 57.36 / 58.05, 120 bps). TLS ($5.15) showed only 6 levels a side, because at 1-cent steps its ±142 bps band holds only about 7 price steps; the extra levels collapse onto the band edge as designed.
+- **Paper orders through the API.** Account opened (`e2e_alice`, A$100k; a second open returned 409). A resting limit buy, then a cancel. A market buy of 20 BHP filled at the best ask (58.05, from `mm_core`). A crossing limit sell of 10 filled at the best bid. Rejections came back as expected: off-tick price, out-of-band price, short sale (no position), and a bot account traded through the API (403). `/account` showed cash 99,412.60 and 10 BHP; `/trades` showed both trades, which also went to `data/market/trades/2026-12-20.jsonl`.
+- **Halt.** Writing `["BHP.AX"]` to `data/live/halted.json` froze BHP at the next publish: state `halted`, σ 153 bps (3 × daytime), band ±460 bps, bots quoting 56.75 / 58.66. Removing the file put it back on the weekend model.
+- **Phase 1 stopped mid-run (10:50:43 UTC).** The market kept the last values until the file was 180 s old (`ORACLE_STALE_SECONDS`). At 10:53:08 the oracle went stale: the bots pulled all 357 quotes, the books emptied, `tickers_live` went to 0 and a market order was refused with `no_reference_price`. When Phase 1 was restarted, the market was live again within one publish (about 5 s after start-up) and the bots re-quoted the same 357 orders.
+- **Market restart.** Killing and restarting `engine.service` kept the paper account and its position, and the bots re-quoted.
+
+**What broke, and the fix.**
+1. **Bug: a restart with Phase 1 down traded on old references.** `state.json` saves the last references, and the restarted service loaded them. The stale branch cleared references only on a fresh-to-stale change, and a restarted service starts as stale, so they were never cleared. A user limit order was accepted against a price that could be hours old, and could match another user. Fixed in `engine/service.py`: saved references are dropped at start-up, and every stale tick clears any that remain. Test: `tests/test_market_service.py::test_restart_with_a_stale_oracle_does_not_trade_on_saved_references`. Checked live: restarted with `latest.json` 3.5 minutes old, the same order was refused with `no_reference_price` and `/health` showed 0 live stocks.
+
+**Looked wrong or worth knowing (not changed).**
+- **Quotes stay up for up to 3 minutes on a dead oracle.** Between the last publish and the 180 s staleness limit the bots keep quoting the last value; they do not widen first. This is the Phase 2 design (pull, not widen). At weekends nothing moves, so it does not matter; during the day a 3-minute-old delayed price is about 23 minutes old.
+- **Phase 1 feed failures do not reach the market.** If Yahoo fails, Phase 1 keeps publishing on time with `stale` driver flags, so the file is fresh and the market keeps trading at normal width on a model that is no longer moving. The market checks only the file's age, not the drivers' flags.
+- **`/reference` `as_of` is the market's tick time**, not the oracle's. The oracle time is in `/health` (`oracle_generated_at`).
+- The run left the test account `e2e_alice` (10 BHP) in `data/market/state.json`, which git ignores.

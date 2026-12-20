@@ -129,6 +129,25 @@ def test_state_persists_across_restarts(svc, tmp_path):
     assert s2.exchange.orders_of("mm_core")
 
 
+def test_restart_with_a_stale_oracle_does_not_trade_on_saved_references(svc, tmp_path):
+    """End-to-end finding: state.json carries the last references. A restart while the
+    Phase 1 service is down must not accept orders against them."""
+    s, now, oracle = svc
+    s.handle("POST", "/accounts", body={"id": "bob", "cash": 10_000}, now=now)
+    s.save()
+    later = now + pd.Timedelta(minutes=30)                  # Phase 1 stopped long ago
+    s2 = MarketService(store=tmp_path / "market", oracle_file=oracle, tickers=TICKERS, day_sigma=lambda tk, d: 0.003)
+    code, res = s2.handle("POST", "/orders", body={"account": "bob", "ticker": "BHP.AX", "side": "buy",
+                                                    "price": 45.0, "qty": 1}, now=later)
+    assert not res["ok"] and res["reason"] == "no_reference_price"     # before the first tick
+    s2.tick(later)
+    assert s2.oracle_stale and s2.exchange.refs == {}
+    code, res = s2.handle("POST", "/orders", body={"account": "bob", "ticker": "BHP.AX", "side": "buy",
+                                                    "price": 45.0, "qty": 1}, now=later)
+    assert not res["ok"] and res["reason"] == "no_reference_price"
+    assert s2.handle("GET", "/health", now=later)[1]["tickers_live"] == 0
+
+
 # --- simulation loop on a synthetic path ------------------------------------------------------
 
 def synthetic_path():
