@@ -85,12 +85,12 @@ BOTS = [
 
 # Live market only (engine.service main; the Phase 2/3 simulations and backtests keep BOTS):
 # a tight, deep liquidity bot so the trader page's book and candles look like a liquid
-# market (2026-12-21). Same delta_min / kappa (12 bps) and gamma / kappa (120) as the
-# others, so its skew relative to its half-spread matches theirs; half-spread is
-# 0.1 * (12 bps + sigma): about 5 bps a side by day, 8 bps overnight. Ten levels, and a
-# higher sigma_ref so its size shrinks less overnight.
+# market (2026-12-21). Half-spread 0.4 bps + 0.035 sigma: about 3 bps a side overnight
+# and under 2 bps by day (CBA spread about 9 and 5 cents). gamma / kappa = 120 as for the
+# others, so its inventory skew scales the same way. Twelve levels spaced out to about
+# 7x the touch, and a higher sigma_ref so its size shrinks less overnight.
 LIVE_EXTRA_BOTS = [
-    {"name": "mm_tight", "gamma": 12.0, "delta_min_bps": 1.2, "kappa": 0.1, "levels": 10, "level_spacing": 0.35,
+    {"name": "mm_tight", "gamma": 4.2, "delta_min_bps": 0.4, "kappa": 0.035, "levels": 12, "level_spacing": 0.6,
      "size_notional": 60_000.0, "depth_growth": 1.15, "inventory_limit_notional": 3_000_000.0, "sigma_ref_bps": 80.0},
 ]
 LIVE_BOTS = BOTS + LIVE_EXTRA_BOTS
