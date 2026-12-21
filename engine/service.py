@@ -64,7 +64,7 @@ import pandas as pd
 from bots.avellaneda import BotParams
 from bots.marketmaker import MarketMakerBot
 from config.market import (
-    BOT_REFRESH_SECONDS, BOTS, FEED_DEGRADED_SIGMA_MULT, LEARNING_WEIGHT, MARKET_HTTP_HOST, MARKET_HTTP_PORT,
+    BOT_REFRESH_SECONDS, BOTS, LIVE_BOTS, FEED_DEGRADED_SIGMA_MULT, LEARNING_WEIGHT, MARKET_HTTP_HOST, MARKET_HTTP_PORT,
     MARKET_TICKERS, ORACLE_STALE_SECONDS, STATE_SAVE_EVERY_SECONDS, USER_STARTING_CASH,
 )
 from config.perps import INSURANCE_ACCOUNT, PERP_STARTING_CASH
@@ -569,7 +569,7 @@ def main() -> None:
     parser.add_argument("--demo-flow", action="store_true",
                         help="add a paper noise trader so trades print 24/7 (tagged demo on the chart)")
     args = parser.parse_args()
-    svc = MarketService(store=args.store, oracle_file=args.oracle, chart_store=args.store / "chart",
+    svc = MarketService(store=args.store, oracle_file=args.oracle, chart_store=args.store / "chart", bots=LIVE_BOTS,
                         demo_flow=args.demo_flow)
     if args.once:
         svc.tick()

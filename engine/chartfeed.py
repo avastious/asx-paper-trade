@@ -19,14 +19,14 @@ import numpy as np
 import pandas as pd
 
 from engine.reference import Z80
-from config.market import SIM_ORDER_NOTIONAL_MEDIAN, SIM_ORDER_NOTIONAL_SIGMA, SIM_ORDER_RATE_PER_MIN
+from config.market import DEMO_RATE_PER_MIN, SIM_ORDER_NOTIONAL_MEDIAN, SIM_ORDER_NOTIONAL_SIGMA
 
 SAMPLE_SECONDS = 5
 KEEP_HOURS = 24
 FIELDS = ["t", "fair", "oracle", "lo", "hi", "mid", "mark", "perp_mid", "state", "ann"]
 DEMO_SPOT, DEMO_PERP = "demo_spot", "demo_perp"
 DEMO_CASH = 50_000_000.0
-DEMO_RATE_SCALE = 1.0   # x the simulation's per-state order rate
+DEMO_RATE_SCALE = 1.0   # x DEMO_RATE_PER_MIN (config/market.py)
 
 
 def _num(v):
@@ -126,7 +126,7 @@ class DemoFlow:
         sent = 0
         svc = self.svc
         for tk, ref in list(svc.refs.items()):
-            rate = SIM_ORDER_RATE_PER_MIN.get(ref.state.value, 0.2) * self.rate_scale * dt / 60
+            rate = DEMO_RATE_PER_MIN.get(ref.state.value, 0.5) * self.rate_scale * dt / 60
             for _ in range(self.rng.poisson(rate)):
                 notional = SIM_ORDER_NOTIONAL_MEDIAN * math.exp(self.rng.normal(0, SIM_ORDER_NOTIONAL_SIGMA))
                 qty = max(1, int(notional / ref.price))
@@ -146,27 +146,39 @@ CANDLE_INTERVALS = (60, 300, 900, 3600)   # seconds offered by the trader page
 
 
 def candles(samples: list[dict], trades: list[dict], interval: int, field: str = "mark") -> list[dict]:
-    """OHLC candles of the perp mark (from the 5 s samples) with perp traded volume.
+    """OHLC candles of perp trade prices (as on Hyperliquid) with perp traded volume.
 
-    Paper perps trade thinly, so trade-price candles would be full of gaps; the mark is
-    defined at every sample. Times are UTC epoch seconds at the candle start. `fair` is the
-    last oracle fair price in the candle (the line drawn over the candles).
+    Each candle opens at the previous close, so the chart has no gaps. A candle with no
+    trades follows the mark (from the 5 s samples; trades are not kept across a restart),
+    and one with neither is flat at the previous close. Times are UTC epoch seconds at the candle start. `fair` is
+    the last oracle fair price in the candle.
     """
     out: dict[int, dict] = {}
+    marks: dict[int, list] = {}
     for s in samples:
-        v = s.get(field)
-        if v is None:
-            continue
         t0 = int(s["t"] // interval * interval)
-        c = out.get(t0)
-        if c is None:
-            out[t0] = c = {"time": t0, "open": v, "high": v, "low": v, "close": v, "volume": 0.0, "fair": None}
-        c["high"], c["low"], c["close"] = max(c["high"], v), min(c["low"], v), v
         f = s.get("fair") if s.get("fair") is not None else s.get("oracle")
+        c = out.setdefault(t0, {"time": t0, "volume": 0.0, "fair": None, "px": []})
         if f is not None:
             c["fair"] = f
-    for tr in trades:
-        c = out.get(int(tr["t"] // interval * interval))
-        if c is not None:
-            c["volume"] += tr["qty"] * tr["price"]
-    return [out[k] for k in sorted(out)]
+        if s.get(field) is not None:
+            marks.setdefault(t0, []).append(s[field])
+    for tr in sorted(trades, key=lambda r: r["t"]):
+        t0 = int(tr["t"] // interval * interval)
+        c = out.setdefault(t0, {"time": t0, "volume": 0.0, "fair": None, "px": []})
+        c["volume"] += tr["qty"] * tr["price"]
+        c["px"].append(tr["price"])
+    res, prev = [], None
+    for t0 in sorted(out):
+        c = out.pop(t0)
+        px = c.pop("px")
+        if not px:                       # no trades in this candle: follow the mark
+            px = marks.get(t0, [])
+        if not px and prev is None:
+            continue
+        o = prev if prev is not None else px[0]
+        seq = [o] + px
+        c.update(open=o, high=max(seq), low=min(seq), close=seq[-1])
+        prev = c["close"]
+        res.append(c)
+    return res

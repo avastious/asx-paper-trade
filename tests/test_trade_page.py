@@ -19,16 +19,23 @@ def _oracle(path, t, prices):
     path.write_text(json.dumps({"generated_at": t.isoformat(), "prices": recs}), encoding="utf-8")
 
 
-def test_candles_ohlc_volume_and_fair():
-    s = [{"t": 120.0, "mark": 10.0, "fair": 10.1}, {"t": 150.0, "mark": 11.0, "fair": None, "oracle": 10.9},
-         {"t": 170.0, "mark": 9.5}, {"t": 185.0, "mark": 10.2, "fair": 10.2}, {"t": 190.0, "mark": None}]
-    tr = [{"t": 130.0, "qty": 2, "price": 10.0}, {"t": 181.0, "qty": 1, "price": 10.2}, {"t": 5.0, "qty": 9, "price": 1.0}]
+def test_candles_from_trades_without_gaps():
+    s = [{"t": 60.0, "mark": 9.8, "fair": 9.9}, {"t": 90.0, "mark": 9.9},
+         {"t": 120.0, "mark": 10.0, "fair": 10.1}, {"t": 150.0, "mark": 11.0, "fair": None, "oracle": 10.9},
+         {"t": 185.0, "mark": 10.2, "fair": 10.2}, {"t": 250.0, "mark": 12.0}, {"t": 260.0, "mark": 11.5}]
+    tr = [{"t": 130.0, "qty": 2, "price": 10.0}, {"t": 131.0, "qty": 1, "price": 10.4},
+          {"t": 140.0, "qty": 1, "price": 9.7}, {"t": 181.0, "qty": 1, "price": 10.2}]
     out = candles(s, tr, 60)
-    assert [c["time"] for c in out] == [120, 180]
-    a, b = out
-    assert (a["open"], a["high"], a["low"], a["close"]) == (10.0, 11.0, 9.5, 9.5)
-    assert a["fair"] == 10.9 and a["volume"] == 20.0      # last fair-or-oracle in the candle
-    assert b["volume"] == 10.2 and b["open"] == b["close"] == 10.2
+    tr.append({"t": 400.0, "qty": 1, "price": 11.6})
+    out = candles(s, tr, 60)
+    assert [c["time"] for c in out] == [60, 120, 180, 240, 360]
+    pre, a, b, nomark, late = out
+    assert (pre["open"], pre["high"], pre["low"], pre["close"]) == (9.8, 9.9, 9.8, 9.9)   # mark before any trade
+    assert (a["open"], a["high"], a["low"], a["close"]) == (9.9, 10.4, 9.7, 9.7)       # opens at previous close
+    assert a["fair"] == 10.9 and abs(a["volume"] - 40.1) < 1e-9
+    assert (b["open"], b["close"], b["volume"]) == (9.7, 10.2, 10.2)
+    assert (nomark["open"], nomark["high"], nomark["low"], nomark["close"]) == (10.2, 12.0, 10.2, 11.5)  # no trades: mark
+    assert (late["open"], late["close"], late["volume"]) == (11.5, 11.6, 11.6)
 
 
 def test_trade_page_candles_and_paper_order(tmp_path):

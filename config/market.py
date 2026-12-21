@@ -83,6 +83,18 @@ BOTS = [
      "size_notional": 100_000.0, "depth_growth": 1.2, "inventory_limit_notional": 2_000_000.0, "sigma_ref_bps": 30.0},
 ]
 
+# Live market only (engine.service main; the Phase 2/3 simulations and backtests keep BOTS):
+# a tight, deep liquidity bot so the trader page's book and candles look like a liquid
+# market (2026-12-21). Same delta_min / kappa (12 bps) and gamma / kappa (120) as the
+# others, so its skew relative to its half-spread matches theirs; half-spread is
+# 0.1 * (12 bps + sigma): about 5 bps a side by day, 8 bps overnight. Ten levels, and a
+# higher sigma_ref so its size shrinks less overnight.
+LIVE_EXTRA_BOTS = [
+    {"name": "mm_tight", "gamma": 12.0, "delta_min_bps": 1.2, "kappa": 0.1, "levels": 10, "level_spacing": 0.35,
+     "size_notional": 60_000.0, "depth_growth": 1.15, "inventory_limit_notional": 3_000_000.0, "sigma_ref_bps": 80.0},
+]
+LIVE_BOTS = BOTS + LIVE_EXTRA_BOTS
+
 # ---------------------------------------------------------------------------
 # Session policy: what each session state (session/state.py) decides, in one place
 # (read through session/policy.py).
@@ -162,6 +174,13 @@ SIM_ORDER_NOTIONAL_MEDIAN = 8_000.0
 SIM_ORDER_NOTIONAL_SIGMA = 1.0             # lognormal
 SIM_LIMIT_OFFSET_SIGMAS = 1.0              # limit price = ref * exp(N(0, this * sigma))
 SIM_LIMIT_TTL_MINUTES = 30
+# Live paper background flow (engine/chartfeed.DemoFlow, launch.py's demo trader): market
+# orders per minute per stock, half on spot and half on perps, so nearly every 1-minute
+# candle has trades and volume day and night (2026-12-21; was the simulation's rates).
+DEMO_RATE_PER_MIN = {
+    "continuous": 10.0, "closing_auction": 8.0, "overnight": 8.0, "pre_open": 8.0,
+    "opening_auction": 8.0, "weekend_holiday": 4.0, "halted": 0.5,
+}
 SIM_ARB_PROB = 0.5
 SIM_ARB_EDGE_BPS = 2.0
 SIM_ARB_MAX_NOTIONAL = 200_000.0
