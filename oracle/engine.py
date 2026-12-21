@@ -3,7 +3,9 @@
 The oracle source follows the session state (session/state.py):
   OVERNIGHT, PRE_OPEN, WEEKEND_HOLIDAY  "model": fair price for the next open
   OPENING_AUCTION                       "hold_auction": the fair price at the auction start
-  CONTINUOUS                            "asx_delayed": the latest delayed quote; with no quote
+  CONTINUOUS                            "asx_nowcast": the delayed quote carried forward to now
+                                        (oracle/nowcast.py), when a model and live drivers exist;
+                                        else "asx_delayed": the latest delayed quote; with no quote
                                         (cache replay) "asx_open_print": today's open; before
                                         the open print is visible "hold_awaiting_open_print"
   CLOSING_AUCTION                       "hold_last_price": the last quote (or open print)
@@ -68,6 +70,7 @@ class FairPrice:
     drivers_asof: dict = field(default_factory=dict)
     stale: dict = field(default_factory=dict)
     flags: list = field(default_factory=list)
+    delayed_price: float | None = None        # the free ~20-minute-delayed ASX price, in the day session
 
     def to_dict(self) -> dict:
         def conv(v):
@@ -124,6 +127,7 @@ class FairPriceEngine:
         self.alphas = tuple(alphas)
         self.schedule = schedule
         self.quotes = dict(quotes or {})
+        self.nowcaster = None                       # oracle/nowcast.Nowcaster, live only
         self.halted = set(halted)
         self.frozen = dict(frozen or {})
         self.model_dir = model_dir
@@ -239,6 +243,12 @@ class FairPriceEngine:
         if quote is not None:
             fp.oracle_source = "hold_last_price" if holding else "asx_delayed"
             fp.oracle_price, fp.delayed = quote.price, True
+            fp.delayed_price = quote.price
+            nc = None if holding or self.nowcaster is None else self.nowcaster.predict(tk, now, quote.as_of, quote.price)
+            if nc is not None:      # carry the delayed price forward to now (oracle/nowcast.py)
+                fp.oracle_source = "asx_nowcast"
+                fp.oracle_price = fp.fair_price = float(nc[0])
+                fp.band_lo, fp.band_hi = float(nc[1]), float(nc[2])
             if now - quote.as_of > pd.Timedelta(minutes=QUOTE_STALE_AFTER_MINUTES):
                 fp.flags.append("quote_stale")
                 fp.stale["asx_quote"] = True

@@ -47,6 +47,7 @@ from engine.exchange import UNITS_PER_DOLLAR, Account, Exchange, Order
 from engine.funding import FundingClock, funding_payments, premium
 from engine.margin import LeverageRamp, liquidation_price
 from engine.mark import MarkTracker
+from ingest.durable import read_json
 from session.policy import liquidations_allowed, max_leverage_for
 from session.state import SessionState, to_utc
 
@@ -666,7 +667,7 @@ class PerpExchange(Exchange):
     @classmethod
     def load_state(cls, store, path=None) -> "PerpExchange":
         store = Path(store)
-        d = json.loads((Path(path) if path is not None else store / "state.json").read_text(encoding="utf-8"))
+        d = read_json(Path(path) if path is not None else store / "state.json")
         p = d["perp"]
         x = cls(d["tickers"], store=store, insurance_cash=0.0, handover_seconds=p["handover_seconds"],
                 mark_max_move_bps_per_second=p["mark_max_move"], band_sigmas=d["band_sigmas"],

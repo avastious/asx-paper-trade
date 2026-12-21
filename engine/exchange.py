@@ -39,6 +39,7 @@ import pandas as pd
 
 from config.market import LEARNING_HALFLIFE_MINUTES, PRICE_BAND_MIN_BPS, PRICE_BAND_SIGMAS
 from engine.ticks import _units_on_tick, from_units, to_units
+from ingest.durable import read_json, write_json
 from session.state import SYDNEY, to_utc
 
 SIDES = ("buy", "sell")
@@ -500,16 +501,12 @@ class Exchange:
 
     def save_state(self, path: Path | None = None) -> Path:
         path = Path(path) if path is not None else self.store / "state.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state_dict(), indent=1), encoding="utf-8")
-        tmp.replace(path)
-        return path
+        return write_json(path, self.state_dict(), indent=1)
 
     @classmethod
     def load_state(cls, store: Path, path: Path | None = None) -> "Exchange":
         store = Path(store)
-        d = json.loads((Path(path) if path is not None else store / "state.json").read_text(encoding="utf-8"))
+        d = read_json(Path(path) if path is not None else store / "state.json")
         x = cls(d["tickers"], d["band_sigmas"], d["band_min_bps"], store=store)
         x._restore(d)
         return x

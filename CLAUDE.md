@@ -63,7 +63,9 @@ Do not start a later phase until the user asks for it.
 ## Decisions (2026-12-21, Phase 4)
 
 1. **Live universe is `top50`** (`config/universe.py`, override with `ASX_UNIVERSE`). `asx200` is backtested but not the live default.
-2. **Announcements** come from the free, keyless JSON endpoint behind asx.com.au (5 latest per stock, no history). Rules in `config/announcements.py` (halt, resume, major, results, other); multipliers are judgement until the log (`data/live/announcements/log.jsonl`) allows calibration.
+2. **Daytime nowcast.** No free source has real-time ASX prices (all 20 minutes late). In the continuous session the oracle carries the delayed price forward to now (`asx_nowcast`, `oracle/nowcast.py`) with live drivers: Hyperliquid's free trade.xyz perps (Nikkei 225, KOSPI 200, copper), Yahoo AUD/USD (live) and ES=F (10 minutes late). Backtest: only slightly better than the delayed price (RMSE 29.1 vs 29.6 bps); notes in `reports/nowcast_notes.md`.
+3. **State files are power-safe** (`ingest/durable.py`: fsync, `.prev` copy). An unreadable market state is moved aside as `*.corrupt-<time>`, never deleted.
+4. **Announcements** come from the free, keyless JSON endpoint behind asx.com.au (5 latest per stock, no history). Rules in `config/announcements.py` (halt, resume, major, results, other); multipliers are judgement until the log (`data/live/announcements/log.jsonl`) allows calibration.
 
 ## Hard rules
 
@@ -88,7 +90,8 @@ Do not start a later phase until the user asks for it.
 - Install or update: `uv sync`
 - Tests: `uv run pytest`
 - Run a module: `uv run python -m backtest.<module>`
-- Fair-price service: `uv run python -m oracle.service` (live, http://127.0.0.1:8765/latest); `--once`, `--offline`, `--replay-from-cache START END`, `--no-announcements`
+- Fair-price service: `uv run python -m oracle.service` (live, http://127.0.0.1:8765/latest); `--once`, `--offline`, `--replay-from-cache START END`, `--no-announcements`, `--no-nowcast`
+- Daytime nowcast backtest: `uv run python -m backtest.nowcast` (`--offline`)
 - Backtest a wider universe: `uv run python -m backtest.run --universe top50 --grid phase1 --jobs 4 --out reports/output/phase4_backtest_top50`, then `uv run python -m backtest.universe_report reports/output/phase4_backtest_top50`
 - Morning charts: `uv run python -m oracle.chart`
 - Paper market, perps and bots: `uv run python -m engine.service` (reads `data/live/latest.json`, http://127.0.0.1:8766/health, perps under `/perp/`); `--once`

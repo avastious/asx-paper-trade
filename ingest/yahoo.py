@@ -95,3 +95,13 @@ def fetch_hourly(ticker: str, period: str, refresh: bool = False, offline: bool 
     """Hourly bars; US listings get their last bar of the day capped at the 16:00 New York close."""
     raw = _load_or_fetch("hourly", ticker, period, "1h", refresh, offline)
     return hourly_bars_from_yahoo(raw, HOURLY_SESSION_CLOSE.get(ticker))
+
+
+def fetch_intraday_5m(ticker: str, refresh: bool = False, offline: bool = False) -> pd.DataFrame:
+    """5-minute bars (Yahoo keeps about 60 days), indexed by bar *close* time in UTC, column close.
+    Yahoo labels a bar by its start, so close time = start + 5 minutes."""
+    raw = _load_or_fetch("m5", ticker, "60d", "5m", refresh, offline)
+    out = pd.DataFrame({"close": raw["Close"].astype(float)})
+    out.index = _utc_index(raw.index) + pd.Timedelta(minutes=5)
+    out.index.name = "close_time_utc"
+    return out[~out.index.duplicated(keep="last")].dropna().sort_index()

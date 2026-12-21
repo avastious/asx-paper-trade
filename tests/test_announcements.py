@@ -112,3 +112,9 @@ def test_market_widens_band_and_caps_perp_leverage(tmp_path):
     write(t2, None)
     s.tick(t2)
     assert s.refs["BHP.AX"].sigma == base and "BHP.AX" not in s.perps.leverage_caps
+
+
+def test_unreadable_store_starts_empty(tmp_path):
+    (tmp_path / "recent.json").write_text("", encoding="utf-8")
+    w = AnnouncementWatcher(["BHP.AX"], store=tmp_path, fetch=lambda tk: [])
+    assert w.items == {}

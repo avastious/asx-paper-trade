@@ -74,6 +74,7 @@ from engine.feed import feed_health, ticker_feed_status
 from engine.funding import funding_rate
 from engine.perps import ISO_SEP, PerpExchange
 from engine.reference import daytime_sigma, reference_from_record
+from ingest.durable import Unreadable, move_aside, read_json
 from ingest.yahoo import DATA_DIR
 from session.state import sydney_date, to_utc
 
@@ -113,14 +114,24 @@ class MarketService:
         self.day_sigma = day_sigma
         self.lock = threading.RLock()
         self.clock = lambda: pd.Timestamp.now(tz="UTC")
-        if (self.store / "state.json").exists():
+        self.recovered: list[str] = []                 # unreadable state files moved aside at start-up
+        tag = pd.Timestamp.now(tz="UTC").strftime("%Y%m%dT%H%M%SZ")
+        for f in (self.store / "state.json", self.store / "perps" / "state.json"):
+            try:
+                if f.exists() or f.with_name(f.name + ".prev").exists():
+                    read_json(f)
+            except Unreadable:      # zeroed by a power loss: keep it aside, start that book fresh
+                moved = move_aside(f, tag)
+                self.recovered.append(str(moved))
+                print(f"WARNING: {f} was unreadable; moved to {moved} and started fresh", flush=True)
+        if (self.store / "state.json").exists() or (self.store / "state.json.prev").exists():
             self.exchange = Exchange.load_state(self.store)
             for tk in list(self.exchange.refs):   # saved references are old: trade only on a fresh oracle
                 self.exchange.clear_reference(tk)
         else:
             self.exchange = Exchange(self.tickers, store=self.store)
         self.perp_store = self.store / "perps"
-        if (self.perp_store / "state.json").exists():
+        if (self.perp_store / "state.json").exists() or (self.perp_store / "state.json.prev").exists():
             self.perps = PerpExchange.load_state(self.perp_store)
             for tk in list(self.perps.oracle):    # trade perps only on a fresh oracle
                 self.perps.mark_oracle_stale(tk)
@@ -270,6 +281,7 @@ class MarketService:
                                  else self.oracle_generated_at.isoformat(),
                                  "oracle_stale": self.oracle_stale, "oracle_stale_reason": self.oracle_stale_reason,
                                  "oracle_stale_after_seconds": ORACLE_STALE_SECONDS,
+                                 "recovered_state_files": self.recovered,
                                  "feed": self.feed_health,
                                  "tickers_by_feed_status": {st: sorted(t for t, v in self.feed_status.items() if v == st)
                                                             for st in ("degraded", "failing")},

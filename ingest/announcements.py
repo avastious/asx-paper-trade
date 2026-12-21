@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ingest.durable import read_json, write_json
 from config.announcements import (
     ANNOUNCEMENTS_URL, FETCH_TIMEOUT_SECONDS, HALT_MAX_HOURS, POLL_MAX_PER_TICK, POLL_ROUND_MINUTES, RULES,
     USER_AGENT, WINDOW_AFTER_OPEN, WINDOW_INTRADAY,
@@ -92,7 +93,10 @@ class AnnouncementWatcher:
         self.round_started: pd.Timestamp | None = None
         self.status = {"last_poll": None, "errors": {}, "polled": 0}
         if self.store is not None and (self.store / "recent.json").exists():
-            self.items = json.loads((self.store / "recent.json").read_text(encoding="utf-8"))
+            try:
+                self.items = read_json(self.store / "recent.json")
+            except (OSError, ValueError):   # unreadable: start empty, the next round refetches
+                self.items = {}
 
     def _key(self, item: dict) -> str:
         return item.get("documentKey") or f"{item.get('date')}|{item.get('headline')}"
@@ -132,9 +136,7 @@ class AnnouncementWatcher:
             self.status["polled"] += len(batch)
             if self.store is not None:
                 self.store.mkdir(parents=True, exist_ok=True)
-                tmp = self.store / "recent.tmp"
-                tmp.write_text(json.dumps(self.items), encoding="utf-8")
-                tmp.replace(self.store / "recent.json")
+                write_json(self.store / "recent.json", self.items)
 
     def state(self, now) -> tuple[set[str], dict[str, Flag]]:
         """(halted stocks, active widening flag per stock) at `now`. A halt lasts until a later

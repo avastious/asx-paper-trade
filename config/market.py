@@ -95,7 +95,7 @@ BOTS = [
 # - liquidations: False = no liquidations in that state (opening auction).
 # ---------------------------------------------------------------------------
 SESSION_POLICY = {
-    "continuous": {"oracle_sources": ("asx_delayed", "asx_open_print", "hold_awaiting_open_print"),
+    "continuous": {"oracle_sources": ("asx_nowcast", "asx_delayed", "asx_open_print", "hold_awaiting_open_print"),
                    "spread_mult": 1.0, "size_mult": 1.0, "max_leverage": 10, "liquidations": True},
     "closing_auction": {"oracle_sources": ("hold_last_price", "hold_awaiting_open_print"),
                         "spread_mult": 1.5, "size_mult": 0.6, "max_leverage": 10, "liquidations": True},

@@ -23,6 +23,9 @@ announcements endpoint is polled a few stocks a minute (ingest/announcements.py)
 halt announcement halts the stock as halted.json does, until a reinstatement; a
 price-sensitive one puts an "announcement" flag on the stock's record, which the market
 uses to widen its band and spreads and cap perp leverage. Kept in <out>/announcements/.
+Daytime nowcast (live mode; --no-nowcast to skip): the free ASX price is ~20 minutes late, so
+in the continuous session the oracle carries it forward to now with live drivers (Hyperliquid
+Nikkei, KOSPI, copper; Yahoo ES=F and AUD/USD), source "asx_nowcast" (oracle/nowcast.py).
 """
 import argparse
 import json
@@ -42,6 +45,8 @@ from config.live import (
 from config.universe import LIVE_DRIVERS
 from ingest.live import IncrementalUpdater, YahooFetcher, daily_due, drivers_due, latest_final_session
 from ingest.announcements import AnnouncementWatcher
+from ingest.durable import write_json
+from oracle.nowcast import Nowcaster, fetch_live_drivers, fit_inputs
 from ingest.yahoo import DATA_DIR
 from oracle.engine import FairPrice, FairPriceEngine
 from oracle.marketdata import MarketData
@@ -55,7 +60,7 @@ MARK_WINDOW = pd.Timedelta(seconds=SERVICE_TICK_SECONDS)
 HISTORY_FIELDS = [
     "now", "ticker", "state", "oracle_source", "oracle_price", "delayed", "target_session", "model_label", "model_weights",
     "fair_price", "band_lo", "band_hi", "r_hat", "anchor_session", "anchor_close", "anchor_close_adj",
-    "anchor_provisional", "dividend", "flags",
+    "anchor_provisional", "dividend", "flags", "delayed_price",
 ]
 
 
@@ -64,10 +69,7 @@ def _iso(ts) -> str | None:
 
 
 def _write_json_atomic(path: Path, obj) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(obj, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    write_json(path, obj, indent=1)
 
 
 def mark_label(fp: FairPrice, now: pd.Timestamp) -> str | None:
@@ -94,6 +96,7 @@ class Publisher:
         replay: bool = False,
         drivers=LIVE_DRIVERS,
         announcements=None,
+        nowcast: bool = False,
     ):
         self.out_dir = Path(out_dir)
         self.engine = FairPriceEngine(data, tickers, alphas, schedule, model_dir=self.out_dir / "models")
@@ -110,6 +113,10 @@ class Publisher:
         self._final_attempts: dict = {}
         self._daily_queue: list[str] = []          # tickers left in the current daily/quote round
         self.announcements = announcements     # AnnouncementWatcher or None
+        self.nowcast_status = {"enabled": bool(nowcast), "fitted_for": None, "models": 0, "fitting": False,
+                               "last_driver_sample": None, "error": None}
+        if nowcast:
+            self.engine.nowcaster = Nowcaster()
         self.ann_active: dict = {}
         self.last_published: dict[str, float] = {}
         self.last_state: dict[str, str] = {}
@@ -173,6 +180,8 @@ class Publisher:
                         self.data.daily[tk] = bars
                     if quote is not None:
                         self.engine.quotes[tk] = quote
+                        if self.engine.nowcaster is not None:
+                            self.engine.nowcaster.observe_quote(tk, quote.as_of, quote.price)
                     elif tk in self.engine.quotes and self.engine.quotes[tk].session_date != sydney_date(now):
                         del self.engine.quotes[tk]
                     self._record_ok(tk)
@@ -193,6 +202,30 @@ class Publisher:
 
     # --- publishing -------------------------------------------------------------------
 
+    def _nowcast_step(self, now) -> None:
+        """Live: refit once per Sydney day (background thread), sample live drivers every tick."""
+        nc, st = self.engine.nowcaster, self.nowcast_status
+        day = sydney_date(now)
+        if nc.fitted_for != day and not st["fitting"]:
+            st["fitting"] = True
+            stocks = [t for t in self.engine.tickers if not t.startswith("^")]
+
+            def run():
+                try:
+                    st["models"] = nc.fit(day, *fit_inputs(stocks))
+                    st["fitted_for"] = day.isoformat()
+                except Exception as err:  # noqa: BLE001 - keep the delayed price
+                    st["error"] = f"fit: {type(err).__name__}: {err}"[:200]
+                    nc.fitted_for = day
+                finally:
+                    st["fitting"] = False
+            threading.Thread(target=run, daemon=True).start()
+        try:
+            nc.observe_drivers(fetch_live_drivers(now))
+            st["last_driver_sample"] = _iso(now)
+        except Exception as err:  # noqa: BLE001 - stale drivers: predict() falls back
+            st["error"] = f"drivers: {type(err).__name__}: {err}"[:200]
+
     def _halted(self) -> set[str]:
         path = self.out_dir / "halted.json"
         if not path.exists():
@@ -206,6 +239,8 @@ class Publisher:
         now = to_utc(now)
         if self.updater is not None:
             self._fetch(now)
+        if self.engine.nowcaster is not None and self.updater is not None:
+            self._nowcast_step(now)
         halted = self._halted()
         self.ann_active = {}
         if self.announcements is not None:
@@ -237,6 +272,7 @@ class Publisher:
             "open_schedule": self.engine.schedule,
             "asx_daytime_prices": f"delayed about {ASX_FREE_DELAY_MINUTES} minutes (free Yahoo data)",
             "feed": self.feed,
+            "nowcast": self.nowcast_status,
             "announcements": None if self.announcements is None else {
                 **self.announcements.status, "active": len(self.ann_active),
                 "halted": sorted(t for t in self.engine.halted)},
@@ -357,6 +393,7 @@ def main() -> None:
     parser.add_argument("--no-http", action="store_true", help="do not start the local HTTP endpoint")
     parser.add_argument("--port", type=int, default=HTTP_PORT)
     parser.add_argument("--no-announcements", action="store_true", help="do not poll ASX announcements")
+    parser.add_argument("--no-nowcast", action="store_true", help="daytime oracle = the delayed price, not the nowcast")
     args = parser.parse_args()
 
     if args.replay_from_cache:
@@ -372,7 +409,8 @@ def main() -> None:
     watcher = None if (offline or args.no_announcements) else AnnouncementWatcher(
         [t for t in LIVE_TICKERS if not t.startswith("^")], store=Path(out_dir) / "announcements")
     pub = Publisher(MarketData.from_cache(), out_dir=out_dir, schedule=args.schedule,
-                    fetcher=None if offline else YahooFetcher(), announcements=watcher)
+                    fetcher=None if offline else YahooFetcher(), announcements=watcher,
+                    nowcast=not (offline or args.no_nowcast))
     if args.once:
         now = to_utc(pd.Timestamp(args.at)) if args.at else pd.Timestamp.now(tz="UTC")
         results = pub.tick(now)

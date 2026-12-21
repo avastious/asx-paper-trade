@@ -52,7 +52,7 @@ MARK_MAX_MOVE_BPS_PER_SECOND = 1.0
 HANDOVER_SECONDS = 90.0             # configurable, 60 to 120
 HANDOVER_SECONDS_RANGE = (60.0, 120.0)
 MODEL_ORACLE_SOURCES = ("model", "hold_auction", "hold_awaiting_open_print")
-REAL_ORACLE_SOURCES = ("asx_delayed", "asx_open_print", "hold_last_price")
+REAL_ORACLE_SOURCES = ("asx_nowcast", "asx_delayed", "asx_open_print", "hold_last_price")
 
 # --- funding -------------------------------------------------------------------------------
 # Every FUNDING_SAMPLE_SECONDS the premium (mark - oracle) / oracle is sampled. On each UTC

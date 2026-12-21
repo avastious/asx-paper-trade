@@ -135,3 +135,22 @@ BAR_FETCH_GRACE_SECONDS = 30
 FINAL_DAILY_FETCH_AFTER_MINUTES = 30
 HTTP_HOST = "127.0.0.1"
 HTTP_PORT = 8765
+
+
+# ---------------------------------------------------------------------------
+# Daytime nowcast (2026-12-21). No free source has real-time ASX prices (Yahoo and the
+# asx.com.au endpoint are both about 20 minutes late), so in the day session the oracle
+# carries the delayed price forward over the gap with what is visible now: live Nikkei 225,
+# KOSPI 200 and copper perps from Hyperliquid's free API (ingest/hyperliquid.py)
+# and live AUD/USD from Yahoo (ES=F on Yahoo is ~10 minutes late). Backtest and notes:
+# backtest/nowcast.py, reports/nowcast_notes.md.
+NOWCAST_DELAY_MINUTES = 20          # age of the free ASX price
+NOWCAST_ES_DELAY_MINUTES = 10       # age of the free ES=F price
+NOWCAST_AUD_DELAY_MINUTES = 0       # AUDUSD=X is live
+NOWCAST_TRAIN_DAYS = 5              # rolling fit on the previous 5 sessions (free 5-minute history is short)
+NOWCAST_CV_SPLITS = 5
+# Drivers of the live nowcast: name -> (source, symbol, minutes late).
+# Hyperliquid's S&P 500 perp only has history from 3 Dec 2026, so the US comes from ES=F on
+# Yahoo (10 minutes late) until enough xyz:SP500 history is cached.
+NOWCAST_DRIVERS = {"es": ("yahoo", "ES=F", 10), "jp": ("hl", "xyz:JP225", 0), "kr": ("hl", "xyz:KR200", 0),
+                   "cu": ("hl", "xyz:COPPER", 0), "aud": ("yahoo", "AUDUSD=X", 0)}
