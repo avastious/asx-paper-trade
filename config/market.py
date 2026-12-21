@@ -5,10 +5,10 @@ zoneinfo); nothing in this file is a UTC offset.
 """
 from datetime import time
 
-from config.universe import ASX_STOCKS
+from config.universe import LIVE_STOCKS
 
-# Tradable tickers: the 15 stocks. ^AXJO stays an oracle row only (an index is not traded).
-MARKET_TICKERS = list(ASX_STOCKS)
+# Tradable tickers: the live universe's stocks (config/universe.py). ^AXJO stays an oracle row only.
+MARKET_TICKERS = list(LIVE_STOCKS)
 
 # ---------------------------------------------------------------------------
 # ASX price steps for equities (ASX Operating Rules procedures, ASX Trade):

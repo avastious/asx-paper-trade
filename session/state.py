@@ -111,6 +111,8 @@ def open_group(ticker: str, schedule: str = OPEN_SCHEDULE) -> str:
     groups = OPEN_SCHEDULES[schedule]
     code = ticker.split(".")[0]
     letter = INDEX_OPEN_GROUP_LETTER if code.startswith("^") else code[0].upper()
+    if letter.isdigit():          # ASX's first group is 0-9 and A-B
+        letter = "A"
     for name in groups:
         lo, hi = name.split("-")
         if lo <= letter <= hi:

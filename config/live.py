@@ -6,13 +6,13 @@ into UTC through zoneinfo in session/state.py; nothing in this file is a UTC off
 """
 from datetime import date, time
 
-from config.universe import ASX_INDEX, ASX_STOCKS
+from config.universe import ASX_INDEX, LIVE_STOCKS
 
 SYDNEY_TZ = "Australia/Sydney"
 NEW_YORK_TZ = "America/New_York"
 
-# Tickers the live service publishes (stocks, plus the index as an extra row).
-LIVE_TICKERS = ASX_STOCKS + [ASX_INDEX]
+# Tickers the live service publishes (the live universe's stocks, plus the index as an extra row).
+LIVE_TICKERS = LIVE_STOCKS + [ASX_INDEX]
 
 # ---------------------------------------------------------------------------
 # ASX trading calendar. Weekdays are trading days unless listed here.
@@ -123,6 +123,11 @@ US_EQUITY_CLOSE = time(16, 0)
 SERVICE_TICK_SECONDS = 60
 DRIVER_FETCH_EVERY_MINUTES = 10
 QUOTE_FETCH_EVERY_MINUTES = 5
+# Per-ticker daily/quote fetches are spread over ticks: at most this many per tick, so a wide
+# universe (Phase 4) never blocks one tick for minutes. A round of N tickers takes
+# ceil(N / DAILY_FETCH_MAX_PER_TICK) minutes; a new round starts once the last one is done
+# and QUOTE_FETCH_EVERY_MINUTES have passed since it began. 15 stocks: one tick, as before.
+DAILY_FETCH_MAX_PER_TICK = 25
 HISTORY_EVERY_MINUTES = 5
 # Grace after a bar boundary (:00 / :30) before fetching drivers, so Yahoo has the closed bar.
 BAR_FETCH_GRACE_SECONDS = 30

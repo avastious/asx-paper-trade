@@ -111,6 +111,9 @@ class MarketService:
                 self.perps.mark_oracle_stale(tk)
         else:
             self.perps = PerpExchange(self.tickers, store=self.perp_store)
+        for x in (self.exchange, self.perps):   # a wider universe than the saved state: new books
+            for tk in self.tickers:
+                x.add_ticker(tk)
         self.perp_bots: list[MarketMakerBot] = []
         self.bots: list[MarketMakerBot] = []
         self.refs = {}
@@ -199,9 +202,15 @@ class MarketService:
                     self.refs.pop(tk, None)
                     continue
                 ref = reference_from_record(rec, self.day_sigma(tk, day))
+                ann = rec.get("announcement") or {}
+                cap = ann.get("leverage_cap")
+                if self.perps.leverage_caps.get(tk) != cap and tk in self.perps.books:
+                    self.perps.set_leverage_cap(tk, cap, now)   # announcement rules (Phase 4)
                 if ref is not None:
                     if status == "degraded":
                         ref = replace(ref, sigma=ref.sigma * FEED_DEGRADED_SIGMA_MULT)
+                    if ann.get("sigma_mult"):   # price-sensitive announcement: wider band and spreads
+                        ref = replace(ref, sigma=ref.sigma * float(ann["sigma_mult"]))
                     self.refs[ref.ticker] = ref
                     self.exchange.set_reference(ref.ticker, ref.price, ref.sigma, now, ref.state.value)
                     self.perps.update_oracle(ref.ticker, ref.price, ref.sigma, now, ref.state, source)
@@ -211,6 +220,8 @@ class MarketService:
                 self._make_perp_bots({tk: r.price for tk, r in self.refs.items()})
             for b in self.bots + self.perp_bots:
                 for tk, ref in self.refs.items():
+                    if tk not in b.limits and tk in self.tickers:
+                        b.add_ticker(tk, ref.price)
                     if tk in b.limits:
                         b.refresh(tk, ref, now)
             self.perps.step(now)

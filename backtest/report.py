@@ -10,7 +10,7 @@ import pandas as pd  # noqa: E402
 
 from backtest.methods import METHODS  # noqa: E402
 from backtest.metrics import BPS, evaluate  # noqa: E402
-from config.universe import ASX_INDEX, ASX_STOCKS, LOW_CONFIDENCE_SNAPSHOTS, RIDGE_ALPHAS, SNAPSHOTS  # noqa: E402
+from config.universe import ASX_INDEX, LOW_CONFIDENCE_SNAPSHOTS, RIDGE_ALPHAS, SNAPSHOTS  # noqa: E402
 from ingest.quality import flag_suspicious_opens  # noqa: E402
 
 SUBSETS = {
@@ -111,7 +111,7 @@ def markdown_table(df: pd.DataFrame, digits: int = 3) -> str:
 
 def flag_summary(daily: dict) -> pd.DataFrame:
     rows = []
-    for stock in ASX_STOCKS + [ASX_INDEX]:
+    for stock in [t for t in daily if t != ASX_INDEX] + [ASX_INDEX]:
         f = flag_suspicious_opens(daily[stock])
         rows.append({"stock": stock, "days": len(f), **f.drop(columns="flagged").sum().to_dict(),
                      "flagged": int(f["flagged"].sum())})
@@ -153,7 +153,7 @@ def plot_scatter(preds: pd.DataFrame, snapshot: str, path: Path) -> None:
     plt.close(fig)
 
 
-def write_outputs(preds: pd.DataFrame, daily: dict, out_dir: Path) -> None:
+def write_outputs(preds: pd.DataFrame, daily: dict, out_dir: Path, grid=RIDGE_ALPHAS) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     stocks = preds[preds["stock"] != ASX_INDEX]
     clean = stocks[~stocks["flagged"]]
@@ -184,7 +184,7 @@ def write_outputs(preds: pd.DataFrame, daily: dict, out_dir: Path) -> None:
     per_stock.to_csv(out_dir / "mae_by_stock.csv")
 
     plot_mae_by_snapshot(tables["metrics_stocks_clean"], out_dir / "mae_by_snapshot.png",
-                         "Open prediction MAE, 15 ASX stocks (flagged days excluded)")
+                         f"Open prediction MAE, {stocks['stock'].nunique()} ASX stocks (flagged days excluded)")
     plot_scatter(clean, "09:59", out_dir / "scatter_0959.png")
     plot_scatter(clean, "07:00", out_dir / "scatter_0700.png")
 
@@ -205,7 +205,7 @@ def write_outputs(preds: pd.DataFrame, daily: dict, out_dir: Path) -> None:
         "",
         "Low-confidence snapshots: " + "; ".join(f"{k}: {v}" for k, v in LOW_CONFIDENCE_SNAPSHOTS.items()),
         "",
-        f"Chosen ridge alpha (walk-forward CV, grid {[round(a, 3) for a in RIDGE_ALPHAS]}), share of predictions:",
+        f"Chosen ridge alpha (walk-forward CV, grid {[round(a, 3) for a in grid]}), share of predictions:",
         alphas.to_string(),
         "",
         "Model band coverage by band source:",

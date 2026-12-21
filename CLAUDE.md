@@ -15,7 +15,7 @@ A paper-trading service, separate from the Aureous platform (which runs on Hyper
 1. Live fair price service. *(done)*
 2. Order book and bots. *(done)*
 3. Perps: margin, mark price, funding, liquidations. *(done)*
-4. Refinements, free parts only: a wider universe toward the ASX 200 and rule-based announcement handling (no Claude API, no paid feed, no pre-open auction blend). *(current phase)*
+4. Refinements, free parts only: a wider universe toward the ASX 200 and rule-based announcement handling (no Claude API, no paid feed, no pre-open auction blend). *(done: live universe top 50, announcement rules; notes in `reports/phase4_notes.md`)*
 
 Do not start a later phase until the user asks for it.
 
@@ -58,6 +58,11 @@ Do not start a later phase until the user asks for it.
 4. **House bots** pay no fees and are not ADL counterparties. What only bots hold the other side of goes to the insurance fund at the bankruptcy price.
 5. **Margin model:** keep the Hyperliquid stand-in.
 
+## Decisions (2026-12-21, Phase 4)
+
+1. **Live universe is `top50`** (`config/universe.py`, override with `ASX_UNIVERSE`). `asx200` is backtested but not the live default.
+2. **Announcements** come from the free, keyless JSON endpoint behind asx.com.au (5 latest per stock, no history). Rules in `config/announcements.py` (halt, resume, major, results, other); multipliers are judgement until the log (`data/live/announcements/log.jsonl`) allows calibration.
+
 ## Hard rules
 
 - **Time.** Do all time maths in UTC. Store timestamps as tz-aware UTC and convert only at the edges, using `zoneinfo` (`Australia/Sydney`, `America/New_York`). Never use naive datetimes, fixed UTC offsets or `pytz`. Sydney and New York change daylight saving on different dates, so the gap between them is not constant; get session times from the zone, never hard-code them as UTC. `tzdata` is a dependency because Windows has no system tz database.
@@ -74,14 +79,15 @@ Do not start a later phase until the user asks for it.
 
 ## Layout
 
-`ingest/` data fetch and caching · `fairvalue/` fair-price models · `session/` session state machine, trading calendar and per-state policy (`session/policy.py`) · `oracle/` live fair-price engine, publisher service (`oracle.service`) and morning charts (`oracle.chart`) · `engine/` paper exchange (order book, accounts, oracle reference), market service (`engine.service`) and simulation (`engine.sim`); perps: margin maths (`engine/margin.py`), mark price (`engine/mark.py`), funding (`engine/funding.py`), perp exchange with liquidations, insurance fund and ADL (`engine/perps.py`) and perp simulation (`engine.perp_sim`); phased leverage drops (`engine/margin.LeverageRamp`); Phase 1 fetch status as the market judges it (`engine/feed.py`) · `bots/` Avellaneda-Stoikov market makers · `backtest/` Phase 0 harness and reports · `config/` tickers, session times, parameters · `tests/` pytest. Cached raw data goes in `data/`, which git ignores; the live service writes to `data/live/` and cache replays to `data/replay/`. Phase 1 settings (calendar, session times, open schedule, live marks, alpha grid) are in `config/live.py`; notes in `reports/phase1_notes.md`. Phase 2 settings (price steps, band, bots, per-state parameters, simulation) are in `config/market.py`; the market service writes to `data/market/` and the simulation to `data/sim/`; notes in `reports/phase2_notes.md`. The per-state table (oracle source, bot spreads, max leverage, liquidations) is `SESSION_POLICY` in `config/market.py`; Phase 3 settings (margin, fees, mark, funding, liquidations, perp simulation) are in `config/perps.py`; perps persist to `data/market/perps/`; notes in `reports/phase3_notes.md`.
+`ingest/` data fetch and caching · `fairvalue/` fair-price models · `session/` session state machine, trading calendar and per-state policy (`session/policy.py`) · `oracle/` live fair-price engine, publisher service (`oracle.service`) and morning charts (`oracle.chart`) · `engine/` paper exchange (order book, accounts, oracle reference), market service (`engine.service`) and simulation (`engine.sim`); perps: margin maths (`engine/margin.py`), mark price (`engine/mark.py`), funding (`engine/funding.py`), perp exchange with liquidations, insurance fund and ADL (`engine/perps.py`) and perp simulation (`engine.perp_sim`); phased leverage drops (`engine/margin.LeverageRamp`); Phase 1 fetch status as the market judges it (`engine/feed.py`) · `bots/` Avellaneda-Stoikov market makers · `backtest/` Phase 0 harness and reports · `config/` tickers, session times, parameters · `tests/` pytest. Cached raw data goes in `data/`, which git ignores; the live service writes to `data/live/` and cache replays to `data/replay/`. Phase 1 settings (calendar, session times, open schedule, live marks, alpha grid) are in `config/live.py`; notes in `reports/phase1_notes.md`. Phase 2 settings (price steps, band, bots, per-state parameters, simulation) are in `config/market.py`; the market service writes to `data/market/` and the simulation to `data/sim/`; notes in `reports/phase2_notes.md`. The per-state table (oracle source, bot spreads, max leverage, liquidations) is `SESSION_POLICY` in `config/market.py`; Phase 3 settings (margin, fees, mark, funding, liquidations, perp simulation) are in `config/perps.py`; perps persist to `data/market/perps/`; notes in `reports/phase3_notes.md`. Phase 4: universes and constituents in `config/universe.py` and `config/universe_asx200.py`, one-off download `ingest/universe.py`, universe comparison `backtest/universe_report.py`; announcement rules `config/announcements.py`, watcher `ingest/announcements.py` (state in `data/live/announcements/`); notes in `reports/phase4_notes.md`.
 
 ## Commands
 
 - Install or update: `uv sync`
 - Tests: `uv run pytest`
 - Run a module: `uv run python -m backtest.<module>`
-- Fair-price service: `uv run python -m oracle.service` (live, http://127.0.0.1:8765/latest); `--once`, `--offline`, `--replay-from-cache START END`
+- Fair-price service: `uv run python -m oracle.service` (live, http://127.0.0.1:8765/latest); `--once`, `--offline`, `--replay-from-cache START END`, `--no-announcements`
+- Backtest a wider universe: `uv run python -m backtest.run --universe top50 --grid phase1 --jobs 4 --out reports/output/phase4_backtest_top50`, then `uv run python -m backtest.universe_report reports/output/phase4_backtest_top50`
 - Morning charts: `uv run python -m oracle.chart`
 - Paper market, perps and bots: `uv run python -m engine.service` (reads `data/live/latest.json`, http://127.0.0.1:8766/health, perps under `/perp/`); `--once`
 - Market simulation from the cache: `uv run python -m engine.sim --from 2026-12-07 --to 2026-12-18`

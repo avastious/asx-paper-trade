@@ -224,6 +224,14 @@ class Exchange:
             "open_orders": [o.to_dict() for o in sorted(self._open_of(account_id), key=lambda o: o.id)],
         }
 
+    def add_ticker(self, ticker: str) -> bool:
+        """Add an empty book for a new stock (a wider live universe after a restart)."""
+        if ticker in self.books:
+            return False
+        self.tickers.append(ticker)
+        self.books[ticker] = _Book()
+        return True
+
     # --- reference and band ---------------------------------------------------------------
 
     def set_reference(self, ticker: str, price: float, sigma: float, now, state: str | None = None) -> list[Order]:

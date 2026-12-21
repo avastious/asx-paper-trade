@@ -18,6 +18,11 @@ failed ticks in a row the service backs off for 15 minutes instead of retrying
 every minute.
 Halts: list tickers in <out>/halted.json (e.g. ["BHP.AX"]) to freeze them at the
 last published value; remove them to resume.
+Announcements (Phase 4, live mode only; --no-announcements to skip): the free ASX
+announcements endpoint is polled a few stocks a minute (ingest/announcements.py). A trading
+halt announcement halts the stock as halted.json does, until a reinstatement; a
+price-sensitive one puts an "announcement" flag on the stock's record, which the market
+uses to widen its band and spreads and cap perp leverage. Kept in <out>/announcements/.
 """
 import argparse
 import json
@@ -31,11 +36,12 @@ from urllib.parse import parse_qs, urlparse
 import pandas as pd
 
 from config.live import (
-    ASX_FREE_DELAY_MINUTES, HISTORY_EVERY_MINUTES, HTTP_HOST, HTTP_PORT, LIVE_RIDGE_ALPHAS, LIVE_TICKERS,
+    ASX_FREE_DELAY_MINUTES, DAILY_FETCH_MAX_PER_TICK, HISTORY_EVERY_MINUTES, HTTP_HOST, HTTP_PORT, LIVE_RIDGE_ALPHAS, LIVE_TICKERS,
     OPEN_SCHEDULE, SERVICE_TICK_SECONDS,
 )
-from config.universe import HOURLY_DRIVERS
+from config.universe import LIVE_DRIVERS
 from ingest.live import IncrementalUpdater, YahooFetcher, daily_due, drivers_due, latest_final_session
+from ingest.announcements import AnnouncementWatcher
 from ingest.yahoo import DATA_DIR
 from oracle.engine import FairPrice, FairPriceEngine
 from oracle.marketdata import MarketData
@@ -86,7 +92,8 @@ class Publisher:
         cache_dir: Path = DATA_DIR,
         history_every_minutes: float = HISTORY_EVERY_MINUTES,
         replay: bool = False,
-        drivers=HOURLY_DRIVERS,
+        drivers=LIVE_DRIVERS,
+        announcements=None,
     ):
         self.out_dir = Path(out_dir)
         self.engine = FairPriceEngine(data, tickers, alphas, schedule, model_dir=self.out_dir / "models")
@@ -101,6 +108,9 @@ class Publisher:
         self._last_driver_fetch = None
         self._last_daily_fetch = None
         self._final_attempts: dict = {}
+        self._daily_queue: list[str] = []          # tickers left in the current daily/quote round
+        self.announcements = announcements     # AnnouncementWatcher or None
+        self.ann_active: dict = {}
         self.last_published: dict[str, float] = {}
         self.last_state: dict[str, str] = {}
         self.last_history_at: pd.Timestamp | None = None
@@ -145,12 +155,17 @@ class Publisher:
                 except Exception as err:  # noqa: BLE001 - any Yahoo failure keeps the last good data
                     errors += 1
                     self._record_error(now, err, name, "driver")
-        if daily_due(now, self._last_daily_fetch, self._have_latest_final(now), self.engine.schedule):
+        if not self._daily_queue and daily_due(now, self._last_daily_fetch, self._have_latest_final(now),
+                                               self.engine.schedule):
             self._last_daily_fetch = now
             self.feed["last_daily_fetch"] = _iso(now)
             day = latest_final_session(now, "", self.engine.schedule)
             self._final_attempts[day] = self._final_attempts.get(day, 0) + 1
-            for tk in self.engine.tickers:
+            self._daily_queue = list(self.engine.tickers)
+        if self._daily_queue:
+            batch, self._daily_queue = (self._daily_queue[:DAILY_FETCH_MAX_PER_TICK],
+                                        self._daily_queue[DAILY_FETCH_MAX_PER_TICK:])
+            for tk in batch:
                 attempts += 1
                 try:
                     bars, quote = self.updater.update_daily(tk, now)
@@ -192,6 +207,12 @@ class Publisher:
         if self.updater is not None:
             self._fetch(now)
         halted = self._halted()
+        self.ann_active = {}
+        if self.announcements is not None:
+            if self.updater is not None:
+                self.announcements.poll(now)
+            ann_halted, self.ann_active = self.announcements.state(now)
+            halted |= ann_halted & set(self.engine.tickers)
         self.engine.halted = halted
         self.engine.frozen = {tk: self.last_published[tk] for tk in halted if tk in self.last_published}
         results = self.engine.compute(now)
@@ -216,7 +237,12 @@ class Publisher:
             "open_schedule": self.engine.schedule,
             "asx_daytime_prices": f"delayed about {ASX_FREE_DELAY_MINUTES} minutes (free Yahoo data)",
             "feed": self.feed,
-            "prices": [{**fp.to_dict(), "mark": marks[tk]} for tk, fp in results.items()],
+            "announcements": None if self.announcements is None else {
+                **self.announcements.status, "active": len(self.ann_active),
+                "halted": sorted(t for t in self.engine.halted)},
+            "prices": [{**fp.to_dict(), "mark": marks[tk],
+                        "announcement": self.ann_active[tk].to_dict() if tk in self.ann_active else None}
+                       for tk, fp in results.items()],
         }
         _write_json_atomic(self.out_dir / "latest.json", payload)
 
@@ -230,6 +256,7 @@ class Publisher:
                 rec["stale_any"] = any(bool(v) for v in d["stale"].values())
                 rec["mark"] = marks[tk]
                 rec["replay"] = self.replay
+                rec["announcement"] = self.ann_active[tk].rule if tk in self.ann_active else None
                 f.write(json.dumps(rec) + "\n")
 
 
@@ -329,6 +356,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=None, help="output folder (default data/live or data/replay)")
     parser.add_argument("--no-http", action="store_true", help="do not start the local HTTP endpoint")
     parser.add_argument("--port", type=int, default=HTTP_PORT)
+    parser.add_argument("--no-announcements", action="store_true", help="do not poll ASX announcements")
     args = parser.parse_args()
 
     if args.replay_from_cache:
@@ -341,8 +369,10 @@ def main() -> None:
 
     offline = args.offline or args.at is not None
     out_dir = args.out or LIVE_DIR
+    watcher = None if (offline or args.no_announcements) else AnnouncementWatcher(
+        [t for t in LIVE_TICKERS if not t.startswith("^")], store=Path(out_dir) / "announcements")
     pub = Publisher(MarketData.from_cache(), out_dir=out_dir, schedule=args.schedule,
-                    fetcher=None if offline else YahooFetcher())
+                    fetcher=None if offline else YahooFetcher(), announcements=watcher)
     if args.once:
         now = to_utc(pd.Timestamp(args.at)) if args.at else pd.Timestamp.now(tz="UTC")
         results = pub.tick(now)

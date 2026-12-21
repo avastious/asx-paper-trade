@@ -61,7 +61,10 @@ def _sydney_midnight(day: date) -> pd.Timestamp:
 def fair_path(start: date, end: date, step_seconds: int = 60, tickers=MARKET_TICKERS, data=None,
               cache_dir: Path = SIM_DIR, verbose: bool = True) -> pd.DataFrame:
     """Phase 1 oracle records every `step_seconds` over Sydney dates [start, end] (cached)."""
-    path = Path(cache_dir) / f"fair_{start.isoformat()}_{end.isoformat()}_{step_seconds}s.csv.gz"
+    from config.universe import ASX_STOCKS
+
+    tag = "" if sorted(tickers) == sorted(ASX_STOCKS) else f"_{len(tickers)}tk"   # the original 15 keep the old name
+    path = Path(cache_dir) / f"fair_{start.isoformat()}_{end.isoformat()}_{step_seconds}s{tag}.csv.gz"
     if path.exists():
         df = pd.read_csv(path)
         df["now"] = pd.to_datetime(df["now"], utc=True)

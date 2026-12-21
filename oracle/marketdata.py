@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from config.live import LIVE_TICKERS
-from config.universe import DAILY_PERIOD, HOURLY_DRIVERS, HOURLY_PERIOD
+from config.universe import DAILY_PERIOD, HOURLY_PERIOD, LIVE_DRIVERS
 from ingest.yahoo import DATA_DIR, fetch_daily, fetch_hourly
 from session.state import session_times, to_utc
 
@@ -47,7 +47,7 @@ class MarketData:
             columns=["ticker", "ex_date", "dividend", "split_ratio"])
 
     @classmethod
-    def from_cache(cls, tickers=LIVE_TICKERS, drivers=HOURLY_DRIVERS, actions_file: Path = CORPORATE_ACTIONS_FILE):
+    def from_cache(cls, tickers=LIVE_TICKERS, drivers=LIVE_DRIVERS, actions_file: Path = CORPORATE_ACTIONS_FILE):
         daily = {t: fetch_daily(t, DAILY_PERIOD, offline=True) for t in tickers}
         hourly = {d: fetch_hourly(d, HOURLY_PERIOD, offline=True) for d in drivers}
         return cls(daily, hourly, load_actions(actions_file))

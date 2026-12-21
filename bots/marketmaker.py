@@ -35,6 +35,14 @@ class MarketMakerBot:
         self.last: dict[str, tuple] = {}
         self.stats = {"orders_placed": 0, "qty_posted": 0, "cancels": 0, "rejects": Counter()}
 
+    def add_ticker(self, ticker: str, fair: float) -> None:
+        """Start quoting a stock added after the bot was made (limit from today's fair price)."""
+        if ticker in self.limits:
+            return
+        self.limits[ticker] = int(self.params.inventory_limit_notional / fair)
+        self.x.accounts[self.name].position_limits[ticker] = self.limits[ticker]
+        self.tickers.append(ticker)
+
     @property
     def name(self) -> str:
         return self.params.name

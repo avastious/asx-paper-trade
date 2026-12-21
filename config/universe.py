@@ -1,15 +1,57 @@
-"""Phase 0 universe, snapshot times and model parameters.
+"""Universe, snapshot times and model parameters (Phase 0; wider universes from Phase 4).
 
 All times here are Sydney wall-clock times. They are converted to UTC through
 zoneinfo in session/calendar.py; nothing in this file is a UTC offset.
 """
+import os
 from datetime import time
 
+from config.universe_asx200 import ASX200
+
+# The Phase 0 universe ("original15"). The Phase 0 backtest and its report use this list.
 ASX_STOCKS = [
     "CBA.AX", "NAB.AX", "WBC.AX", "ANZ.AX", "BHP.AX", "RIO.AX", "FMG.AX", "CSL.AX",
     "WDS.AX", "WES.AX", "WOW.AX", "MQG.AX", "GMG.AX", "TLS.AX", "RMD.AX",
 ]
 ASX_INDEX = "^AXJO"
+
+# --- Phase 4: wider universes (free Yahoo data; constituents in config/universe_asx200.py) ---
+# Stages, original 15 first, then the rest by the source's market cap:
+#   original15  the Phase 0 stocks
+#   top50       the 50 largest ASX 200 members (all of the original 15 are among them)
+#   asx200      every ASX 200 member with usable free data (184; see UNIVERSE_EXCLUDED)
+SECTORS = {f"{code}.AX": sector for code, _, sector, _ in ASX200}
+_BY_CAP = [f"{code}.AX" for code, _, _, _ in ASX200]
+# Members left out of the live and backtest universes, with the reason (checked on the
+# 2026-12-20 downloads; see reports/phase4_notes.md). Rule: no usable free Yahoo history, or
+# an ASX line that barely trades (median traded value over the last 60 sessions under
+# A$0.5m, or more than 5% zero-volume days), so its Yahoo open is not a usable target.
+_NO_DATA = "Yahoo has no daily data (delisted or code changed since April 2026)"
+_THIN = "ASX line barely trades (primary listing elsewhere or long suspension)"
+UNIVERSE_EXCLUDED: dict[str, str] = {
+    "QUB.AX": _NO_DATA, "NSR.AX": _NO_DATA, "IFL.AX": _NO_DATA, "ASK.AX": _NO_DATA,
+    "MFG.AX": "Yahoo returns a single daily bar", "VAU.AX": "Yahoo history starts May 2026 and stops 1 Dec 2026",
+    "MCY.AX": _THIN, "MEZ.AX": _THIN, "CEN.AX": _THIN, "GNE.AX": _THIN, "RYM.AX": _THIN, "SNZ.AX": _THIN,
+    "FRW.AX": _THIN, "BFL.AX": _THIN, "ZIM.AX": _THIN, "CTD.AX": _THIN,
+}
+
+
+def _stage(n: int | None) -> list[str]:
+    rest = [t for t in (_BY_CAP if n is None else _BY_CAP[:n]) if t not in ASX_STOCKS and t not in UNIVERSE_EXCLUDED]
+    return list(ASX_STOCKS) + rest
+
+
+UNIVERSES = {"original15": list(ASX_STOCKS), "top50": _stage(50), "asx200": _stage(None)}
+# Size band of each member: its stage.
+SIZE_BANDS = {t: ("top50" if t in UNIVERSES["top50"] else "rest200") for t in _BY_CAP}
+
+# Which universe the live services (Phase 1 fair price, Phase 2/3 market) run. Set the
+# ASX_UNIVERSE environment variable to override for one run, e.g. ASX_UNIVERSE=original15.
+LIVE_UNIVERSE_DEFAULT = "top50"
+LIVE_UNIVERSE = os.environ.get("ASX_UNIVERSE", LIVE_UNIVERSE_DEFAULT)
+if LIVE_UNIVERSE not in UNIVERSES:
+    raise ValueError(f"ASX_UNIVERSE={LIVE_UNIVERSE!r}: use one of {sorted(UNIVERSES)}")
+LIVE_STOCKS = UNIVERSES[LIVE_UNIVERSE]
 
 # Hourly overnight drivers. Yahoo has no SPI 200 futures, so ES=F is the index proxy.
 ES = "ES=F"
@@ -17,10 +59,20 @@ AUDUSD = "AUDUSD=X"
 COMMON_DRIVERS = [ES, AUDUSD, "HG=F", "GC=F", "CL=F"]
 
 # ASX stock -> its US listing. The US listing's move is expressed in AUD terms
-# (US-listing log return minus AUDUSD log return).
-US_LISTINGS = {"BHP.AX": "BHP", "RMD.AX": "RMD"}
+# (US-listing log return minus AUDUSD log return), so only the return matters, but a
+# listing is added only where it is the same share class and the ratio is known:
+#   BHP  NYSE ADR, 1 ADS = 2 shares          RMD  NYSE share = 10 ASX CDIs
+#   AMC  NYSE AMCR, 1 CDI = 1 share (Phase 4) NEM  NYSE NEM, 1 CDI = 1 share (Phase 4)
+#   NWS  Nasdaq NWS (class B), 1 CDI = 1 share (Phase 4)
+#   XYZ  NYSE XYZ (Block class A), 1 CDI = 1 share (Phase 4)
+# Gaps (not mapped, ratio or listing not confirmed): JHX (NYSE JHX), 360 (Nasdaq LIF),
+# AAI (NYSE AA), LNW, NXG (NYSE NXE), CSC (TSX), and OTC ADRs (CSL, WBC, ...).
+US_LISTINGS = {"BHP.AX": "BHP", "RMD.AX": "RMD",
+               "AMC.AX": "AMCR", "NEM.AX": "NEM", "NWS.AX": "NWS", "XYZ.AX": "XYZ"}
 
+# Every hourly driver (the backtest loads them all); the live services fetch LIVE_DRIVERS.
 HOURLY_DRIVERS = COMMON_DRIVERS + sorted(set(US_LISTINGS.values()))
+LIVE_DRIVERS = COMMON_DRIVERS + sorted({US_LISTINGS[t] for t in LIVE_STOCKS if t in US_LISTINGS})
 
 # Regular-session close of the US listings, as (IANA zone, local wall-clock time).
 # Yahoo's last hourly bar of a NYSE day starts at 15:30 and ends at this close,
@@ -75,6 +127,8 @@ BAND_GROUPS = {
     **{s: "other" for s in ["CSL.AX", "WES.AX", "WOW.AX", "GMG.AX", "TLS.AX", "RMD.AX"]},
     "^AXJO": "index",
 }
+# Phase 4 members: pooled by GICS sector (the original 15 keep their Phase 0 groups).
+BAND_GROUPS.update({t: "sec_" + SECTORS[t].lower().replace(" ", "_") for t in _BY_CAP if t not in BAND_GROUPS})
 
 # Data-quality flag: a day counts as a "big move" if |log(close / prev_close)| exceeds this.
 BIG_MOVE_LOG_RETURN = 0.02
