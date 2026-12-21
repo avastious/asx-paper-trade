@@ -13,7 +13,6 @@
   --text:#ECE8E1; --muted:#9B978F; --faint:#67645E;
   --accent:#D1A85A; --accent-wash:rgba(209,168,90,.12); --on-accent:#17130B;
   --long:#26B58A; --long-wash:rgba(38,181,138,.13); --short:#E5575E; --short-wash:rgba(229,87,94,.13);
-  --fair:#5B9BEA;
   --font:"Inter","IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
   --r-panel:10px; --r-ctl:6px; --r-chip:4px;
 }
@@ -85,9 +84,11 @@ button{cursor:pointer}
 .ph .spacer{flex:1}
 .ivl{background:none;border:0;color:var(--muted);padding:3px 7px;border-radius:var(--r-chip);font-size:12px}
 .ivl:hover{color:var(--text)} .ivl[aria-pressed=true]{color:var(--text);background:var(--raise)}
-.legend{display:flex;gap:12px;font-size:11.5px;color:var(--muted);padding-right:6px}
-.legend i{display:inline-block;width:10px;height:2px;vertical-align:middle;margin-right:5px}
-#chartEl{flex:1;min-height:0;position:relative}
+.chartwrap{flex:1;min-height:0;position:relative}
+#chartEl{position:absolute;inset:0}
+.ohlc{position:absolute;top:8px;left:12px;z-index:3;pointer-events:none;display:flex;gap:10px;font-size:12px;color:var(--muted);white-space:nowrap}
+.ohlc b{font-weight:500;color:var(--text)}
+.ohlc .v{margin-left:2px}
 
 /* book */
 .cols{display:grid;grid-template-columns:1fr 1fr 1fr;padding:6px 12px 4px;font-size:11px;color:var(--faint)}
@@ -202,10 +203,8 @@ td button:hover{border-color:var(--muted)}
       <button class="ivl" data-iv="300" aria-pressed="false">5m</button>
       <button class="ivl" data-iv="900" aria-pressed="false">15m</button>
       <button class="ivl" data-iv="3600" aria-pressed="false">1h</button>
-      <span class="spacer"></span>
-      <div class="legend"><span><i style="background:var(--long)"></i>Mark candles</span><span><i style="background:var(--fair)"></i>Fair price</span><span><i style="background:var(--faint)"></i>80% band</span></div>
     </div>
-    <div id="chartEl"></div>
+    <div class="chartwrap"><div class="ohlc" id="ohlc"></div><div id="chartEl"></div></div>
   </section>
 
   <section class="book" aria-label="Order book and trades">
@@ -296,7 +295,7 @@ const $ = s => document.querySelector(s);
 const SYD = "Australia/Sydney";
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const C = {panel: css("--panel"), line: css("--line-soft"), muted: css("--muted"), faint: css("--faint"),
-           long: css("--long"), short: css("--short"), fair: css("--fair"), raise: css("--raise")};
+           long: css("--long"), short: css("--short"), raise: css("--raise")};
 const STATE_NAMES = {continuous: "Continuous", closing_auction: "Closing", overnight: "Overnight",
   pre_open: "Pre-open", opening_auction: "Opening", weekend: "Weekend / holiday", halted: "Halted"};
 
@@ -339,23 +338,40 @@ const LC = window.LightweightCharts;
 const chart = LC.createChart($("#chartEl"), {
   autoSize: true,
   layout: {background: {type: "solid", color: C.panel}, textColor: C.muted, fontFamily: css("--font"), fontSize: 11, attributionLogo: true},
-  grid: {vertLines: {color: C.line}, horzLines: {color: C.line}},
-  crosshair: {mode: LC.CrosshairMode.Normal, vertLine: {color: C.faint, labelBackgroundColor: C.raise}, horzLine: {color: C.faint, labelBackgroundColor: C.raise}},
-  rightPriceScale: {borderColor: C.line, scaleMargins: {top: 0.08, bottom: 0.22}},
-  timeScale: {borderColor: C.line, timeVisible: true, secondsVisible: false, rightOffset: 4,
+  grid: {vertLines: {color: "rgba(39,42,49,.45)"}, horzLines: {color: "rgba(39,42,49,.45)"}},
+  crosshair: {mode: LC.CrosshairMode.Normal,
+              vertLine: {color: C.faint, width: 1, style: LC.LineStyle.Dashed, labelBackgroundColor: C.raise},
+              horzLine: {color: C.faint, width: 1, style: LC.LineStyle.Dashed, labelBackgroundColor: C.raise}},
+  rightPriceScale: {borderVisible: false, scaleMargins: {top: 0.1, bottom: 0.2}},
+  timeScale: {borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 4,
               tickMarkFormatter: t => fmtTime(t)},
   localization: {timeFormatter: t => new Date(t * 1000).toLocaleString("en-AU", {timeZone: SYD, hour12: false, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) + " Sydney"},
 });
-const candleS = chart.addSeries(LC.CandlestickSeries, {upColor: C.long, downColor: C.short, borderVisible: false, wickUpColor: C.long, wickDownColor: C.short});
-const fairS = chart.addSeries(LC.LineSeries, {color: C.fair, lineWidth: 2, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, title: "Fair"});
+const candleS = chart.addSeries(LC.CandlestickSeries, {upColor: C.long, downColor: C.short, borderVisible: false, wickUpColor: C.long, wickDownColor: C.short,
+  priceLineStyle: LC.LineStyle.Dashed, priceLineWidth: 1});
 const volS = chart.addSeries(LC.HistogramSeries, {priceScaleId: "vol", priceFormat: {type: "volume"}, lastValueVisible: false, priceLineVisible: false});
 chart.priceScale("vol").applyOptions({scaleMargins: {top: 0.84, bottom: 0}});
-let bandLines = [];
+let lastBars = [];
+
+function showOhlc(c) {
+  const box = $("#ohlc");
+  if (!c) { box.replaceChildren(); return; }
+  const chg = c.close - c.open, pct = c.open ? chg / c.open * 100 : 0, cls = chg >= 0 ? "up" : "down";
+  const part = (k, v) => { const s = el("span", null, k + " "); s.append(el("b", cls, fmtPx(v))); return s; };
+  const head = el("span", null, `${code(ticker)}-PERP · ${({60: "1m", 300: "5m", 900: "15m", 3600: "1h"})[interval]}`);
+  const ch = el("span", cls, `${chg >= 0 ? "+" : ""}${fmtPx(chg, c.close)} (${chg >= 0 ? "+" : ""}${pct.toFixed(2)}%)`);
+  const vol = el("span", null, "Vol "); vol.append(el("b", null, fmtAud(c.volume)));
+  box.replaceChildren(head, part("O", c.open), part("H", c.high), part("L", c.low), part("C", c.close), ch, vol);
+}
+chart.subscribeCrosshairMove(p => {
+  const hit = p && p.time != null && lastBars.find(b => b.time === p.time);
+  showOhlc(hit || lastBars[lastBars.length - 1]);
+});
 
 function setPrecision(p) {
   const d = dp(p);
   const pf = {type: "price", precision: d, minMove: Math.pow(10, -d)};
-  candleS.applyOptions({priceFormat: pf}); fairS.applyOptions({priceFormat: pf});
+  candleS.applyOptions({priceFormat: pf});
 }
 
 async function loadCandles(full) {
@@ -363,30 +379,23 @@ async function loadCandles(full) {
   const r = await api(`/trade/candles?ticker=${encodeURIComponent(ticker)}&interval=${interval}`);
   if (r.status !== 200 || key !== ticker + "|" + interval) return;
   const cs = r.data.candles;
-  const vol = c => ({time: c.time, value: c.volume, color: c.close >= c.open ? "rgba(38,181,138,.35)" : "rgba(229,87,94,.35)"});
+  const vol = c => ({time: c.time, value: c.volume, color: c.close >= c.open ? "rgba(38,181,138,.28)" : "rgba(229,87,94,.28)"});
   if (full || key !== candleKey) {
     candleKey = key;
     if (cs.length) setPrecision(cs[cs.length - 1].close);
     candleS.setData(cs.map(c => ({time: c.time, open: c.open, high: c.high, low: c.low, close: c.close})));
-    fairS.setData(cs.filter(c => c.fair != null).map(c => ({time: c.time, value: c.fair})));
     volS.setData(cs.map(vol));
     chart.timeScale().scrollToRealTime();
   } else {
     for (const c of cs.filter(c => c.time >= lastCandleTime)) {
       candleS.update({time: c.time, open: c.open, high: c.high, low: c.low, close: c.close});
-      if (c.fair != null) fairS.update({time: c.time, value: c.fair});
       volS.update(vol(c));
     }
   }
   if (cs.length) lastCandleTime = cs[cs.length - 1].time;
+  lastBars = cs; showOhlc(cs[cs.length - 1]);
 }
 
-function drawBand(r) {
-  bandLines.forEach(l => candleS.removePriceLine(l)); bandLines = [];
-  if (!r || r.band_lo == null) return;
-  for (const [p, t] of [[r.band_lo, "Band low"], [r.band_hi, "Band high"]])
-    bandLines.push(candleS.createPriceLine({price: p, color: C.faint, lineWidth: 1, lineStyle: LC.LineStyle.Dashed, axisLabelVisible: false, title: t}));
-}
 
 /* ---------- header ---------- */
 let dayOpen = {};   // first candle close of the last 24 h, per ticker (from 1h candles)
@@ -633,7 +642,7 @@ async function tick() {
     if (rf.status !== 200) throw new Error("reference");
     refs = rf.data;
     if (tk !== ticker) return;
-    renderHeader(oracleRecs[tk]); drawBand(refs[tk]);
+    renderHeader(oracleRecs[tk]);
     if (bk.status === 200) renderBook(bk.data);
     if (tr.status === 200) renderTape(tr.data);
     $("#conn").classList.remove("bad"); $("#connTxt").textContent = refs[tk]?.oracle_stale ? "Oracle stale" : "Live";
