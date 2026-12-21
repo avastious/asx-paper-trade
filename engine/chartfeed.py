@@ -19,7 +19,11 @@ import numpy as np
 import pandas as pd
 
 from engine.reference import Z80
-from config.market import DEMO_RATE_PER_MIN, SIM_ORDER_NOTIONAL_MEDIAN, SIM_ORDER_NOTIONAL_SIGMA
+from config.market import (
+    DEMO_LIMIT_OFFSET_BPS, DEMO_LIMIT_PROB, DEMO_LIMIT_TTL_SECONDS, DEMO_RATE_PER_MIN, SIM_ORDER_NOTIONAL_MEDIAN,
+    SIM_ORDER_NOTIONAL_SIGMA,
+)
+from engine.ticks import from_units, round_down, round_up
 
 SAMPLE_SECONDS = 5
 KEEP_HOURS = 24
@@ -107,37 +111,60 @@ def trades_json(x, ticker: str, since_id: int = 0, limit: int = 500, kind: str =
 
 
 class DemoFlow:
-    """Small random market orders on spot and perps, so trades print 24/7 (paper only)."""
+    """Small random paper orders on spot and perps, so trades print 24/7: market orders,
+    and passive limit orders near the fair price that are cancelled after a TTL."""
 
     def __init__(self, svc, seed: int = 11, rate_scale: float = DEMO_RATE_SCALE):
         self.svc = svc
         self.rng = np.random.default_rng(seed)
         self.rate_scale = rate_scale
         self.last: pd.Timestamp | None = None
+        self.resting: deque = deque()        # (expiry, exchange, account, order id)
         if DEMO_SPOT not in svc.exchange.accounts:
             svc.exchange.open_account(DEMO_SPOT, kind="user", cash=DEMO_CASH)
         if DEMO_PERP not in svc.perps.accounts:
             svc.perps.open_margin_account(DEMO_PERP, DEMO_CASH)
 
+    def _limit_price(self, ref, side: str) -> float:
+        off = abs(self.rng.normal(0.0, DEMO_LIMIT_OFFSET_BPS)) / 1e4
+        if side == "buy":
+            return from_units(round_down(ref.price * math.exp(-off)))
+        return from_units(round_up(ref.price * math.exp(off)))
+
     def step(self, now) -> int:
-        """Send this interval's orders. Returns how many were sent."""
+        """Send this interval's orders and cancel expired ones. Returns how many were sent."""
         dt = 1.0 if self.last is None else min(60.0, (now - self.last).total_seconds())
         self.last = now
-        sent = 0
         svc = self.svc
+        while self.resting and self.resting[0][0] <= now:
+            _, x, acct, oid = self.resting.popleft()
+            x.cancel(acct, oid, now)
+        sent = 0
+        ttl = pd.Timedelta(seconds=DEMO_LIMIT_TTL_SECONDS)
         for tk, ref in list(svc.refs.items()):
             rate = DEMO_RATE_PER_MIN.get(ref.state.value, 0.5) * self.rate_scale * dt / 60
             for _ in range(self.rng.poisson(rate)):
                 notional = SIM_ORDER_NOTIONAL_MEDIAN * math.exp(self.rng.normal(0, SIM_ORDER_NOTIONAL_SIGMA))
                 qty = max(1, int(notional / ref.price))
+                limit = self.rng.random() < DEMO_LIMIT_PROB
                 if self.rng.random() < 0.5:
-                    pos = svc.exchange.accounts[DEMO_SPOT].positions.get(tk, 0)
+                    x, acct = svc.exchange, DEMO_SPOT
+                    pos = x.accounts[acct].positions.get(tk, 0)
                     side = "sell" if pos >= qty and self.rng.random() < 0.5 else "buy"
-                    svc.exchange.place(DEMO_SPOT, tk, side, qty, now, order_type="market", tag="demo")
+                    kw = {}
                 else:
-                    pos = svc.perps.accounts[DEMO_PERP].positions.get(tk, 0)
+                    x, acct = svc.perps, DEMO_PERP
+                    pos = x.accounts[acct].positions.get(tk, 0)
                     side = "sell" if (pos > 0 or (pos == 0 and self.rng.random() < 0.5)) else "buy"
-                    svc.perps.place_perp(DEMO_PERP, tk, side, qty, now, order_type="market", leverage=2, tag="demo")
+                    kw = {"leverage": 2}
+                place = x.place if x is svc.exchange else x.place_perp
+                if limit:
+                    res = place(acct, tk, side, qty, now, order_type="limit", price=self._limit_price(ref, side),
+                                tag="demo", **kw)
+                    if res.ok and res.order is not None and res.order.status in ("open", "partial"):
+                        self.resting.append((now + ttl, x, acct, res.order.id))
+                else:
+                    place(acct, tk, side, qty, now, order_type="market", tag="demo", **kw)
                 sent += 1
         return sent
 

@@ -91,7 +91,7 @@ BOTS = [
 # 7x the touch, and a higher sigma_ref so its size shrinks less overnight.
 LIVE_EXTRA_BOTS = [
     {"name": "mm_tight", "gamma": 4.2, "delta_min_bps": 0.4, "kappa": 0.035, "levels": 12, "level_spacing": 0.6,
-     "size_notional": 60_000.0, "depth_growth": 1.15, "inventory_limit_notional": 3_000_000.0, "sigma_ref_bps": 80.0},
+     "size_notional": 20_000.0, "depth_growth": 1.3, "inventory_limit_notional": 3_000_000.0, "sigma_ref_bps": 80.0},
 ]
 LIVE_BOTS = BOTS + LIVE_EXTRA_BOTS
 
@@ -181,6 +181,12 @@ DEMO_RATE_PER_MIN = {
     "continuous": 10.0, "closing_auction": 8.0, "overnight": 8.0, "pre_open": 8.0,
     "opening_auction": 8.0, "weekend_holiday": 4.0, "halted": 0.5,
 }
+# Part of that flow rests as passive limit orders near the fair price, as other traders
+# would post, so prints land at many prices rather than only the bots' best bid and ask:
+# buy at fair * exp(-|N(0, offset)|), sell above; cancelled after the TTL if not filled.
+DEMO_LIMIT_PROB = 0.5
+DEMO_LIMIT_OFFSET_BPS = 4.0
+DEMO_LIMIT_TTL_SECONDS = 180
 SIM_ARB_PROB = 0.5
 SIM_ARB_EDGE_BPS = 2.0
 SIM_ARB_MAX_NOTIONAL = 200_000.0

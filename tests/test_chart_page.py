@@ -52,3 +52,28 @@ def test_chart_page_series_and_demo_trades(tmp_path):
     s.chart.series.clear()
     rec = ChartRecorder(tmp_path / "chart", keep_hours=24 * 3650)
     assert len(rec.get("BHP.AX")) == 12
+
+
+def test_demo_flow_rests_limits_and_cancels_them_after_the_ttl(tmp_path):
+    from config.market import DEMO_LIMIT_TTL_SECONDS
+    oracle = tmp_path / "latest.json"
+    s = MarketService(store=tmp_path / "m", oracle_file=oracle, tickers=["BHP.AX", "CBA.AX"],
+                      day_sigma=lambda tk, d: 0.004, demo_flow=True)
+    s.demo.rate_scale = 50.0
+    for k in range(6):
+        t = NOW + pd.Timedelta(seconds=5 * k)
+        _oracle(oracle, t, {"BHP.AX": 45.0, "CBA.AX": 167.5})
+        s.tick(t)
+    resting = list(s.demo.resting)
+    assert resting, "some demo limit orders should rest"
+    for _, x, acct, oid in resting:
+        o = x.open_orders.get(oid)
+        if o is not None:
+            fair = 45.0 if o.ticker == "BHP.AX" else 167.5
+            assert (o.side == "buy") == (o.price <= fair)      # passive: bids at or below fair, asks above
+    s.demo.rate_scale = 0.0
+    later = t + pd.Timedelta(seconds=DEMO_LIMIT_TTL_SECONDS + 5)
+    _oracle(oracle, later, {"BHP.AX": 45.0, "CBA.AX": 167.5})
+    s.tick(later)
+    assert not s.demo.resting
+    assert all(oid not in x.open_orders for _, x, _a, oid in resting)
