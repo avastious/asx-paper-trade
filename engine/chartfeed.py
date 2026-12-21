@@ -1,0 +1,142 @@
+"""Data for the live chart page (engine/static/chart.html, served at /chart by engine.service).
+
+ChartRecorder samples every stock every SAMPLE_SECONDS: the oracle's fair price, oracle price
+and 80% band (in the day session, when the oracle is the delayed real price: that price, and
+an 80% band from the market's sigma for the stock), the spot book's mid, the perp mark and mid, the session state and any
+announcement rule. Samples go to memory (the last KEEP_HOURS) and to
+<store>/YYYY-MM-DD.csv (UTC date), so a restart reloads the last day. Trades come straight
+from the exchanges' recent-trade buffers.
+
+DemoFlow (opt-in, `engine.service --demo-flow`) is a paper noise trader so the chart has
+trades to show when no one else is trading: one spot and one perp account sending small
+random market orders at the simulation's per-state rates. Its trades are tagged "demo".
+"""
+import math
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from engine.reference import Z80
+from config.market import SIM_ORDER_NOTIONAL_MEDIAN, SIM_ORDER_NOTIONAL_SIGMA, SIM_ORDER_RATE_PER_MIN
+
+SAMPLE_SECONDS = 5
+KEEP_HOURS = 24
+FIELDS = ["t", "fair", "oracle", "lo", "hi", "mid", "mark", "perp_mid", "state", "ann"]
+DEMO_SPOT, DEMO_PERP = "demo_spot", "demo_perp"
+DEMO_CASH = 50_000_000.0
+DEMO_RATE_SCALE = 1.0   # x the simulation's per-state order rate
+
+
+def _num(v):
+    return None if v is None or (isinstance(v, float) and not math.isfinite(v)) else round(float(v), 4)
+
+
+def _mid(x, tk):
+    b, a = x.best_bid(tk), x.best_ask(tk)
+    return None if b is None or a is None else (b + a) / 2
+
+
+class ChartRecorder:
+    def __init__(self, store: Path | None = None, sample_seconds: float = SAMPLE_SECONDS, keep_hours: float = KEEP_HOURS):
+        self.store = None if store is None else Path(store)
+        self.every = pd.Timedelta(seconds=sample_seconds)
+        self.keep = pd.Timedelta(hours=keep_hours)
+        self.series: dict[str, deque] = {}
+        self.last: pd.Timestamp | None = None
+        if self.store is not None:
+            self._load()
+
+    def _load(self) -> None:
+        now = pd.Timestamp.now(tz="UTC")
+        first = (now - self.keep).date().isoformat()
+        for path in sorted(self.store.glob("*.csv")):
+            if path.stem < first:
+                continue
+            df = pd.read_csv(path, names=["ticker"] + FIELDS, header=None, keep_default_na=True)
+            df = df[df["t"] >= (now - self.keep).timestamp()]
+            for row in df.itertuples(index=False):
+                vals = [None if (isinstance(v, float) and math.isnan(v)) else v for v in row[1:]]
+                self.series.setdefault(row[0], deque()).append(tuple(vals))
+
+    def sample(self, now, svc) -> bool:
+        """Record one sample per stock if SAMPLE_SECONDS have passed. Returns True if it did."""
+        if self.last is not None and now - self.last < self.every:
+            return False
+        self.last = now
+        t = round(now.timestamp(), 1)
+        rows = []
+        for rec in svc._records:
+            tk = rec["ticker"]
+            ann = (rec.get("announcement") or {}).get("rule")
+            fair, lo, hi = rec.get("fair_price"), rec.get("band_lo"), rec.get("band_hi")
+            ref = svc.refs.get(tk)
+            if fair is None:              # daytime: the oracle is the delayed real price
+                fair = rec.get("oracle_price")
+            if (lo is None or hi is None) and ref is not None:   # 80% band from the market's sigma
+                lo, hi = ref.price * math.exp(-Z80 * ref.sigma), ref.price * math.exp(Z80 * ref.sigma)
+            row = (t, _num(fair), _num(rec.get("oracle_price")), _num(lo),
+                   _num(hi), _num(_mid(svc.exchange, tk)), _num(svc.perps.mark(tk)),
+                   _num(_mid(svc.perps, tk)), rec.get("state"), ann)
+            q = self.series.setdefault(tk, deque())
+            q.append(row)
+            while q and q[0][0] < t - self.keep.total_seconds():
+                q.popleft()
+            rows.append((tk, row))
+        if self.store is not None and rows:
+            self.store.mkdir(parents=True, exist_ok=True)
+            with (self.store / f"{now.date().isoformat()}.csv").open("a", encoding="utf-8") as f:
+                for tk, row in rows:
+                    f.write(",".join([tk] + ["" if v is None else str(v) for v in row]) + "\n")
+        return True
+
+    def get(self, ticker: str, since: float = 0.0) -> list[dict]:
+        return [dict(zip(FIELDS, r)) for r in self.series.get(ticker, ()) if r[0] > since]
+
+
+def trades_json(x, ticker: str, since_id: int = 0, limit: int = 500, kind: str = "spot") -> list[dict]:
+    out = []
+    for tr in x.trades(ticker, limit=limit):
+        if tr.id <= since_id:
+            continue
+        demo = DEMO_SPOT in (tr.buyer, tr.seller) or DEMO_PERP in (tr.buyer, tr.seller)
+        out.append({"id": tr.id, "t": round(tr.ts.timestamp(), 3), "price": tr.price, "qty": tr.qty,
+                    "side": tr.aggressor, "kind": kind, "demo": demo})
+    return out
+
+
+class DemoFlow:
+    """Small random market orders on spot and perps, so trades print 24/7 (paper only)."""
+
+    def __init__(self, svc, seed: int = 11, rate_scale: float = DEMO_RATE_SCALE):
+        self.svc = svc
+        self.rng = np.random.default_rng(seed)
+        self.rate_scale = rate_scale
+        self.last: pd.Timestamp | None = None
+        if DEMO_SPOT not in svc.exchange.accounts:
+            svc.exchange.open_account(DEMO_SPOT, kind="user", cash=DEMO_CASH)
+        if DEMO_PERP not in svc.perps.accounts:
+            svc.perps.open_margin_account(DEMO_PERP, DEMO_CASH)
+
+    def step(self, now) -> int:
+        """Send this interval's orders. Returns how many were sent."""
+        dt = 1.0 if self.last is None else min(60.0, (now - self.last).total_seconds())
+        self.last = now
+        sent = 0
+        svc = self.svc
+        for tk, ref in list(svc.refs.items()):
+            rate = SIM_ORDER_RATE_PER_MIN.get(ref.state.value, 0.2) * self.rate_scale * dt / 60
+            for _ in range(self.rng.poisson(rate)):
+                notional = SIM_ORDER_NOTIONAL_MEDIAN * math.exp(self.rng.normal(0, SIM_ORDER_NOTIONAL_SIGMA))
+                qty = max(1, int(notional / ref.price))
+                if self.rng.random() < 0.5:
+                    pos = svc.exchange.accounts[DEMO_SPOT].positions.get(tk, 0)
+                    side = "sell" if pos >= qty and self.rng.random() < 0.5 else "buy"
+                    svc.exchange.place(DEMO_SPOT, tk, side, qty, now, order_type="market", tag="demo")
+                else:
+                    pos = svc.perps.accounts[DEMO_PERP].positions.get(tk, 0)
+                    side = "sell" if (pos > 0 or (pos == 0 and self.rng.random() < 0.5)) else "buy"
+                    svc.perps.place_perp(DEMO_PERP, tk, side, qty, now, order_type="market", leverage=2, tag="demo")
+                sent += 1
+        return sent

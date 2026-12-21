@@ -16,6 +16,12 @@ on http://127.0.0.1:8766 (localhost only, standard library):
                    "type": "limit" | "market", "price": 45.12, "qty": 100}
   POST /cancel    {"account": "alice", "order_id": 123}
 
+Live chart (Phase 4): open http://127.0.0.1:8766/chart in a browser. Data routes:
+  GET  /chart/tickers                    stocks, with state and any announcement rule
+  GET  /chart/series?ticker=BHP.AX&since=<unix s>   fair, oracle, band, book mid, perp mark
+  GET  /chart/trades?ticker=BHP.AX&since_spot=<id>&since_perp=<id>
+`--demo-flow` adds a paper noise trader (engine/chartfeed.py) so trades print 24/7.
+
 Perps (Phase 3, engine/perps.py) run next to the spot market on their own books, with
 their own bots (same parameters) and margin accounts:
 
@@ -63,6 +69,7 @@ from config.market import (
 )
 from config.perps import INSURANCE_ACCOUNT, PERP_STARTING_CASH
 from engine.exchange import Exchange
+from engine.chartfeed import ChartRecorder, DemoFlow, trades_json
 from engine.feed import feed_health, ticker_feed_status
 from engine.funding import funding_rate
 from engine.perps import ISO_SEP, PerpExchange
@@ -87,9 +94,17 @@ def cached_day_sigma(ticker: str, day) -> float:
     return daytime_sigma(closes, day)
 
 
+
+CHART_PAGE = Path(__file__).resolve().parent / "static" / "chart.html"
+
+
+class HtmlPage(str):
+    """A handler result sent as text/html instead of JSON."""
+
 class MarketService:
     def __init__(self, store: Path = MARKET_DIR, oracle_file: Path = ORACLE_FILE, tickers=MARKET_TICKERS,
-                 bots=BOTS, learning_weight: float = LEARNING_WEIGHT, day_sigma=cached_day_sigma):
+                 bots=BOTS, learning_weight: float = LEARNING_WEIGHT, day_sigma=cached_day_sigma,
+                 chart_store: Path | None = None, demo_flow: bool = False):
         self.store = Path(store)
         self.oracle_file = Path(oracle_file)
         self.tickers = list(tickers)
@@ -125,6 +140,8 @@ class MarketService:
         self.feed_health: dict = feed_health(None, self.clock())
         self.feed_status: dict[str, str] = {}          # ticker -> ok / degraded / failing
         self._records: list = []
+        self.chart = ChartRecorder(chart_store)
+        self.demo = DemoFlow(self) if demo_flow else None
         if any(p.name in self.exchange.accounts for p in self.bot_params):
             self._make_bots({})
             for b in self.bots:
@@ -224,7 +241,10 @@ class MarketService:
                         b.add_ticker(tk, ref.price)
                     if tk in b.limits:
                         b.refresh(tk, ref, now)
+            if self.demo is not None:
+                self.demo.step(now)
             self.perps.step(now)
+            self.chart.sample(now, self)
 
     def save(self) -> None:
         with self.lock:
@@ -240,6 +260,10 @@ class MarketService:
         x = self.exchange
         with self.lock:
             if method == "GET":
+                if url.path == "/chart" or url.path == "/chart/":
+                    return 200, HtmlPage(CHART_PAGE.read_text(encoding="utf-8"))
+                if url.path.startswith("/chart/"):
+                    return self._chart_get(url.path, q)
                 if url.path == "/health":
                     return 200, {"now": now.isoformat(), "oracle_file": str(self.oracle_file),
                                  "oracle_generated_at": None if self.oracle_generated_at is None
@@ -321,6 +345,26 @@ class MarketService:
 
 
     # --- perp API ------------------------------------------------------------------------------
+
+    def _chart_get(self, path: str, q: dict) -> tuple[int, object]:
+        if path == "/chart/tickers":
+            recs = {r["ticker"]: r for r in self._records}
+            return 200, [{"ticker": tk, "state": (recs.get(tk) or {}).get("state"),
+                          "announcement": ((recs.get(tk) or {}).get("announcement") or {}).get("rule"),
+                          "headline": ((recs.get(tk) or {}).get("announcement") or {}).get("headline")}
+                         for tk in self.tickers]
+        tk = q.get("ticker")
+        if tk not in self.tickers:
+            return 404, {"error": "unknown ticker", "tickers": self.tickers}
+        try:
+            if path == "/chart/series":
+                return 200, self.chart.get(tk, float(q.get("since", 0)))
+            if path == "/chart/trades":
+                return 200, (trades_json(self.exchange, tk, int(q.get("since_spot", 0)), kind="spot")
+                             + trades_json(self.perps, tk, int(q.get("since_perp", 0)), kind="perp"))
+        except ValueError:
+            return 400, {"error": "since, since_spot and since_perp are numbers"}
+        return 404, {"error": "chart endpoints: /chart/tickers, /chart/series, /chart/trades"}
 
     def _insurance_value(self) -> float | None:
         try:
@@ -436,9 +480,11 @@ class MarketService:
 def start_http_server(svc: MarketService, host: str = MARKET_HTTP_HOST, port: int = MARKET_HTTP_PORT):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, obj) -> None:
-            data = json.dumps(obj).encode("utf-8")
+            html = isinstance(obj, HtmlPage)
+            data = (str(obj) if html else json.dumps(obj)).encode("utf-8")
             self.send_response(code)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/html; charset=utf-8" if html else "application/json")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -470,8 +516,11 @@ def main() -> None:
     parser.add_argument("--store", type=Path, default=MARKET_DIR)
     parser.add_argument("--port", type=int, default=MARKET_HTTP_PORT)
     parser.add_argument("--once", action="store_true", help="one tick, print the top of each book, exit")
+    parser.add_argument("--demo-flow", action="store_true",
+                        help="add a paper noise trader so trades print 24/7 (tagged demo on the chart)")
     args = parser.parse_args()
-    svc = MarketService(store=args.store, oracle_file=args.oracle)
+    svc = MarketService(store=args.store, oracle_file=args.oracle, chart_store=args.store / "chart",
+                        demo_flow=args.demo_flow)
     if args.once:
         svc.tick()
         print(f"oracle {svc.oracle_generated_at} stale={svc.oracle_stale}")
@@ -483,6 +532,7 @@ def main() -> None:
         return
     server = start_http_server(svc, port=args.port)
     print(f"paper market on http://{MARKET_HTTP_HOST}:{args.port}/health  (oracle: {args.oracle}); Ctrl+C to stop")
+    print(f"live chart:     http://{MARKET_HTTP_HOST}:{args.port}/chart")
     last_save = _time.monotonic()
     try:
         while True:

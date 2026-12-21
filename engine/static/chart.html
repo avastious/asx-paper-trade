@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASX 24/7 paper market: live chart</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f6f6f6; --surface-1: #ffffff; --grid: #ececec; --axis: #cfcfcf;
+  --text-primary: #191919; --text-secondary: #666666;
+  --s-fair: #257de0; --s-mid: #f47230; --s-mark: #00b894; --trade: #666666;
+  --band: rgba(37,125,224,0.12); --warn: #fbb315; --crit: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --grid: #262626; --axis: #3a3a3a;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --s-fair: #338ced; --s-mid: #e76624; --s-mark: #00a888; --trade: #9c9c9c;
+    --band: rgba(51,140,237,0.16);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 16px 20px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 12px; }
+h1 { font-size: 16px; font-weight: 600; margin: 0 8px 0 0; }
+select, button { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--axis);
+  border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button[aria-pressed="true"] { border-color: var(--text-primary); font-weight: 600; }
+.pill { border: 1px solid var(--axis); border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--text-secondary); }
+.pill.ann { border-color: var(--warn); color: var(--text-primary); }
+.pill.ann::before { content: "\26A0  "; }
+.pill.bad { border-color: var(--crit); color: var(--text-primary); }
+.stats { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0 0 10px; }
+.stat .k { font-size: 12px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; }
+.stat .v { font-size: 18px; font-variant-numeric: tabular-nums; }
+.key { width: 14px; height: 2px; display: inline-block; border-radius: 1px; }
+.card { background: var(--surface-1); border-radius: 10px; padding: 12px; }
+#wrap { position: relative; height: 62vh; min-height: 320px; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#tip { position: absolute; pointer-events: none; display: none; background: var(--surface-1); border: 1px solid var(--axis);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; font-variant-numeric: tabular-nums; box-shadow: 0 2px 10px rgba(0,0,0,.12); min-width: 170px; }
+#tip .r { display: flex; justify-content: space-between; gap: 14px; }
+#tip .r span:first-child { color: var(--text-secondary); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+th { text-align: left; color: var(--text-secondary); font-weight: 500; border-bottom: 1px solid var(--grid); padding: 4px 6px; }
+td { padding: 3px 6px; border-bottom: 1px solid var(--grid); }
+td.n, th.n { text-align: right; }
+.scroll { max-height: 260px; overflow: auto; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+.muted { color: var(--text-secondary); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <h1>ASX 24/7 paper market</h1>
+    <label class="muted">Stock <select id="ticker" aria-label="Stock"></select></label>
+    <div role="group" aria-label="Time range" id="ranges">
+      <button data-h="0.25">15m</button><button data-h="1" aria-pressed="true">1h</button><button data-h="6">6h</button><button data-h="24">24h</button>
+    </div>
+    <span class="pill" id="state">-</span>
+    <span class="pill" id="annpill" hidden></span>
+    <span class="pill" id="conn">connecting</span>
+  </header>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="card">
+    <div id="wrap"><canvas id="cv" role="img" aria-label="Price chart"></canvas><div id="tip"></div></div>
+    <div class="legend">
+      <span><i class="key" style="background:var(--s-fair)"></i>Fair price</span>
+      <span><i class="key" style="background:var(--band);height:10px"></i>80% band</span>
+      <span><i class="key" style="background:var(--s-mid)"></i>Spot book mid</span>
+      <span><i class="key" style="background:var(--s-mark)"></i>Perp mark</span>
+      <span>&#9679; spot trade &nbsp; &#9670; perp trade &nbsp; (buy or sell side in the tooltip and trade table)</span>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h2>Recent trades</h2><div class="scroll"><table id="trades">
+      <thead><tr><th>Time (Sydney)</th><th>Book</th><th>Side</th><th class="n">Price</th><th class="n">Qty</th><th></th></tr></thead><tbody></tbody></table></div></div>
+    <div class="card"><h2>Latest samples (table view)</h2><div class="scroll"><table id="samples">
+      <thead><tr><th>Time (Sydney)</th><th class="n">Fair</th><th class="n">Band</th><th class="n">Mid</th><th class="n">Mark</th><th>State</th></tr></thead><tbody></tbody></table></div></div>
+  </div>
+  <p class="muted">Paper trading only. Fair price and 80% band from the Phase 1 oracle (free Yahoo data); in the ASX day session the fair line is the delayed real price (about 20 minutes) and the band comes from the market's uncertainty for the stock; book mid and perp mark from the local paper exchange. Updates every 2 seconds.</p>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
+const SYD = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const SYD_HM = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", hour: "2-digit", minute: "2-digit", hour12: false });
+const fmt = (v, d = 3) => v == null ? "-" : Number(v).toFixed(d);
+
+let ticker = new URLSearchParams(location.search).get("ticker") || null;
+let hours = 1, series = [], trades = [], lastSpot = 0, lastPerp = 0, hover = null, tickers = [];
+
+async function getJSON(url) { const r = await fetch(url, { cache: "no-store" }); if (!r.ok) throw new Error(r.status); return r.json(); }
+
+async function loadTickers() {
+  tickers = await getJSON("/chart/tickers");
+  const sel = $("ticker"), cur = ticker || (tickers[0] && tickers[0].ticker);
+  sel.innerHTML = tickers.map(t => `<option value="${t.ticker}">${t.ticker.replace(".AX", "")}${t.announcement ? "  \u26A0 " + t.announcement : ""}</option>`).join("");
+  sel.value = cur; if (!ticker) select(cur);
+  const t = tickers.find(x => x.ticker === ticker);
+  const ap = $("annpill");
+  if (t && t.announcement) { ap.hidden = false; ap.className = "pill ann"; ap.textContent = `${t.announcement}: ${t.headline || ""}`.slice(0, 90); ap.title = t.headline || ""; }
+  else ap.hidden = true;
+}
+
+function select(tk) {
+  ticker = tk; series = []; trades = []; lastSpot = 0; lastPerp = 0;
+  history.replaceState(null, "", "?ticker=" + encodeURIComponent(tk));
+  poll(true);
+}
+
+async function poll(full) {
+  if (!ticker) return;
+  try {
+    const since = full || !series.length ? 0 : series[series.length - 1].t;
+    const [s, tr] = await Promise.all([
+      getJSON(`/chart/series?ticker=${ticker}&since=${since}`),
+      getJSON(`/chart/trades?ticker=${ticker}&since_spot=${lastSpot}&since_perp=${lastPerp}`)]);
+    series = series.concat(s);
+    const cut = Date.now() / 1000 - 24 * 3600;
+    while (series.length && series[0].t < cut) series.shift();
+    for (const t of tr) { if (t.kind === "spot") lastSpot = Math.max(lastSpot, t.id); else lastPerp = Math.max(lastPerp, t.id); }
+    trades = trades.concat(tr).filter(t => t.t >= cut).slice(-5000);
+    $("conn").textContent = "live"; $("conn").className = "pill";
+    render(); tables();
+  } catch (e) { $("conn").textContent = "market service not reachable"; $("conn").className = "pill bad"; }
+}
+
+function stats() {
+  const p = series[series.length - 1] || {};
+  const st = $("state"); st.textContent = p.state ? p.state.replace(/_/g, " ") : "-";
+  const spread = p.lo && p.hi ? (Math.log(p.hi / p.lo) * 1e4 / 2).toFixed(0) + " bps" : "-";
+  const basis = p.mark && p.fair ? (Math.log(p.mark / p.fair) * 1e4).toFixed(1) + " bps" : "-";
+  const item = (k, v, c) => `<div class="stat"><div class="k">${c ? `<i class="key" style="background:${c}"></i>` : ""}${k}</div><div class="v">${v}</div></div>`;
+  $("stats").innerHTML = item("Fair price", fmt(p.fair), "var(--s-fair)") + item("Band half-width", spread) +
+    item("Spot book mid", fmt(p.mid), "var(--s-mid)") + item("Perp mark", fmt(p.mark), "var(--s-mark)") +
+    item("Mark vs fair", basis) + item("Trades in view", trades.filter(t => t.t >= Date.now() / 1000 - hours * 3600).length);
+}
+
+function render() {
+  stats();
+  const cv = $("cv"), wrap = $("wrap"), dpr = window.devicePixelRatio || 1;
+  const W = wrap.clientWidth, H = wrap.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const now = Date.now() / 1000, t0 = now - hours * 3600;
+  const pts = series.filter(p => p.t >= t0), trs = trades.filter(t => t.t >= t0);
+  const M = { l: 8, r: 100, t: 10, b: 24 }, pw = W - M.l - M.r, ph = H - M.t - M.b;
+  let lo = Infinity, hi = -Infinity;
+  const acc = (v) => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } };
+  pts.forEach(p => { acc(p.fair); acc(p.lo); acc(p.hi); acc(p.mid); acc(p.mark); }); trs.forEach(t => acc(t.price));
+  g.font = "12px system-ui, sans-serif"; g.fillStyle = css("--text-secondary");
+  if (!isFinite(lo)) { g.fillText("No data yet for this stock: waiting for the oracle and the market service.", 16, 30); return; }
+  const pad = Math.max((hi - lo) * 0.08, hi * 0.0005); lo -= pad; hi += pad;
+  const x = (t) => M.l + (t - t0) / (now - t0) * pw, y = (v) => M.t + (hi - v) / (hi - lo) * ph;
+  // grid and axes (recessive)
+  g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  const step = niceStep((hi - lo) / 6);
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    g.beginPath(); g.moveTo(M.l, Math.round(y(v)) + .5); g.lineTo(M.l + pw, Math.round(y(v)) + .5); g.stroke();
+    g.fillText(v.toFixed(step < 0.01 ? 3 : 2), M.l + pw + 8, y(v) + 4);
+  }
+  const tStep = [60, 300, 900, 1800, 3600, 7200, 14400].find(s => (now - t0) / s <= 8) || 14400;
+  g.textAlign = "center";
+  for (let t = Math.ceil(t0 / tStep) * tStep; t <= now; t += tStep) g.fillText(SYD_HM.format(new Date(t * 1000)), x(t), H - 6);
+  g.textAlign = "left";
+  // band
+  g.fillStyle = css("--band"); let open = false;
+  const bandSeg = (seg) => { if (seg.length < 2) return; g.beginPath(); seg.forEach((p, i) => i ? g.lineTo(x(p.t), y(p.hi)) : g.moveTo(x(p.t), y(p.hi)));
+    for (let i = seg.length - 1; i >= 0; i--) g.lineTo(x(seg[i].t), y(seg[i].lo)); g.closePath(); g.fill(); };
+  let seg = []; pts.forEach(p => { if (p.lo != null && p.hi != null) seg.push(p); else { bandSeg(seg); seg = []; } }); bandSeg(seg);
+  // lines (2px, gaps where missing)
+  const line = (key, color) => { g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath(); let pen = false, prev = null;
+    pts.forEach(p => { const v = p[key]; if (v == null || (prev && p.t - prev > 120)) { pen = false; } if (v != null) { pen ? g.lineTo(x(p.t), y(v)) : g.moveTo(x(p.t), y(v)); pen = true; } prev = p.t; }); g.stroke(); };
+  line("fair", css("--s-fair")); line("mid", css("--s-mid")); line("mark", css("--s-mark"));
+  // trades: shape = book, triangle = aggressor; neutral ink with a surface ring
+  g.fillStyle = css("--trade"); g.strokeStyle = css("--surface-1"); g.lineWidth = 2;
+  trs.slice(-1500).forEach(t => { const X = x(t.t), Y = y(t.price), r = 4; g.beginPath();
+    if (t.kind === "spot") g.arc(X, Y, r, 0, 7); else { g.moveTo(X, Y - r - 1); g.lineTo(X + r + 1, Y); g.lineTo(X, Y + r + 1); g.lineTo(X - r - 1, Y); g.closePath(); }
+    g.stroke(); g.fill(); });
+  // direct labels at line ends (right gutter), nudged apart
+  const last = pts[pts.length - 1];
+  if (last) {
+    const labs = [["fair", "Fair", "--s-fair"], ["mid", "Mid", "--s-mid"], ["mark", "Mark", "--s-mark"]].filter(l => last[l[0]] != null)
+      .map(l => ({ y: y(last[l[0]]), text: l[1], c: css(l[2]) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labs.length; i++) if (labs[i].y - labs[i - 1].y < 14) labs[i].y = labs[i - 1].y + 14;
+    g.font = "600 11px system-ui, sans-serif";
+    labs.forEach(l => { g.fillStyle = l.c; g.fillRect(M.l + pw + 52, l.y - 1, 6, 2); g.fillStyle = css("--text-primary"); g.fillText(l.text, M.l + pw + 60, l.y + 4); });
+  }
+  // crosshair + tooltip
+  const tip = $("tip");
+  if (hover && pts.length) {
+    const ht = t0 + (hover.x - M.l) / pw * (now - t0);
+    let best = pts[0]; for (const p of pts) if (Math.abs(p.t - ht) < Math.abs(best.t - ht)) best = p;
+    const X = x(best.t); g.strokeStyle = css("--axis"); g.lineWidth = 1; g.beginPath(); g.moveTo(X + .5, M.t); g.lineTo(X + .5, M.t + ph); g.stroke();
+    [["fair", "--s-fair"], ["mid", "--s-mid"], ["mark", "--s-mark"]].forEach(([k, c]) => { if (best[k] != null) { g.fillStyle = css(c); g.strokeStyle = css("--surface-1"); g.lineWidth = 2; g.beginPath(); g.arc(X, y(best[k]), 4, 0, 7); g.stroke(); g.fill(); } });
+    const near = trs.filter(t => Math.abs(x(t.t) - hover.x) < 6 && Math.abs(y(t.price) - hover.y) < 8);
+    const row = (k, v) => `<div class="r"><span>${k}</span><span>${v}</span></div>`;
+    tip.innerHTML = `<div class="r"><span>${SYD.format(new Date(best.t * 1000))} Sydney</span><span></span></div>` + row("Fair", fmt(best.fair)) +
+      row("80% band", `${fmt(best.lo)} \u2013 ${fmt(best.hi)}`) + row("Book mid", fmt(best.mid)) + row("Perp mark", fmt(best.mark)) +
+      row("State", (best.state || "-").replace(/_/g, " ")) + (best.ann ? row("Announcement", best.ann) : "") +
+      near.slice(-3).map(t => row(`${t.kind} ${t.side === "buy" ? "\u25B2" : "\u25BC"} ${t.qty}`, fmt(t.price))).join("");
+    tip.style.display = "block";
+    const tx = hover.x + 16 + tip.offsetWidth > W ? hover.x - tip.offsetWidth - 16 : hover.x + 16;
+    tip.style.left = tx + "px"; tip.style.top = Math.max(0, Math.min(hover.y - 20, H - tip.offsetHeight)) + "px";
+  } else tip.style.display = "none";
+}
+
+function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+
+function tables() {
+  const tb = $("trades").tBodies[0];
+  tb.innerHTML = trades.slice(-60).reverse().map(t => `<tr><td>${SYD.format(new Date(t.t * 1000))}</td><td>${t.kind}</td><td>${t.side === "buy" ? "\u25B2 buy" : "\u25BC sell"}</td><td class="n">${fmt(t.price)}</td><td class="n">${t.qty}</td><td class="muted">${t.demo ? "demo" : ""}</td></tr>`).join("")
+    || `<tr><td colspan="6" class="muted">No trades yet. Start the market with --demo-flow to see a paper noise trader.</td></tr>`;
+  $("samples").tBodies[0].innerHTML = series.slice(-30).reverse().map(p => `<tr><td>${SYD.format(new Date(p.t * 1000))}</td><td class="n">${fmt(p.fair)}</td><td class="n">${fmt(p.lo)}\u2013${fmt(p.hi)}</td><td class="n">${fmt(p.mid)}</td><td class="n">${fmt(p.mark)}</td><td>${(p.state || "").replace(/_/g, " ")}</td></tr>`).join("");
+}
+
+$("ticker").addEventListener("change", (e) => select(e.target.value));
+$("ranges").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return;
+  hours = +b.dataset.h; document.querySelectorAll("#ranges button").forEach(x => x.setAttribute("aria-pressed", x === b)); render(); });
+$("wrap").addEventListener("mousemove", (e) => { const r = $("wrap").getBoundingClientRect(); hover = { x: e.clientX - r.left, y: e.clientY - r.top }; render(); });
+$("wrap").addEventListener("mouseleave", () => { hover = null; render(); });
+window.addEventListener("resize", render);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+
+loadTickers().then(() => { if (ticker) select(ticker); }).catch(() => { $("conn").textContent = "market service not reachable"; $("conn").className = "pill bad"; });
+setInterval(() => poll(false), 2000);
+setInterval(() => loadTickers().catch(() => {}), 30000);
+</script>
+</body>
+</html>
