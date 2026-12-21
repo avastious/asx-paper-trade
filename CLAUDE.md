@@ -17,6 +17,8 @@ A paper-trading service, separate from the Aureous platform (which runs on Hyper
 3. Perps: margin, mark price, funding, liquidations. *(done)*
 4. Refinements, free parts only: a wider universe toward the ASX 200 and rule-based announcement handling (no Claude API, no paid feed, no pre-open auction blend). *(done: live universe top 50, announcement rules; notes in `reports/phase4_notes.md`)*
 
+5. *(proposal only, not started)* Integration with the Aureous site (`avastious/papertrading-perps`): `reports/integration_aureous.md`.
+
 Do not start a later phase until the user asks for it.
 
 ### Phase 0 spec
