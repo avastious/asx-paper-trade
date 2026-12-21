@@ -20,7 +20,7 @@ import pandas as pd
 
 from engine.reference import Z80
 from config.market import (
-    DEMO_LIMIT_OFFSET_BPS, DEMO_LIMIT_PROB, DEMO_LIMIT_TTL_SECONDS, DEMO_RATE_PER_MIN, SIM_ORDER_NOTIONAL_MEDIAN,
+    DEMO_LIMIT_OFFSET_BPS, DEMO_LIMIT_PROB, DEMO_LIMIT_TTL_SECONDS, DEMO_PERP_SHARE, DEMO_RATE_PER_MIN, SIM_ORDER_NOTIONAL_MEDIAN,
     SIM_ORDER_NOTIONAL_SIGMA,
 )
 from engine.ticks import from_units, round_down, round_up
@@ -147,7 +147,7 @@ class DemoFlow:
                 notional = SIM_ORDER_NOTIONAL_MEDIAN * math.exp(self.rng.normal(0, SIM_ORDER_NOTIONAL_SIGMA))
                 qty = max(1, int(notional / ref.price))
                 limit = self.rng.random() < DEMO_LIMIT_PROB
-                if self.rng.random() < 0.5:
+                if self.rng.random() >= DEMO_PERP_SHARE:
                     x, acct = svc.exchange, DEMO_SPOT
                     pos = x.accounts[acct].positions.get(tk, 0)
                     side = "sell" if pos >= qty and self.rng.random() < 0.5 else "buy"

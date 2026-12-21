@@ -175,12 +175,13 @@ SIM_ORDER_NOTIONAL_SIGMA = 1.0             # lognormal
 SIM_LIMIT_OFFSET_SIGMAS = 1.0              # limit price = ref * exp(N(0, this * sigma))
 SIM_LIMIT_TTL_MINUTES = 30
 # Live paper background flow (engine/chartfeed.DemoFlow, launch.py's demo trader): market
-# orders per minute per stock, half on spot and half on perps, so nearly every 1-minute
+# orders per minute per stock (DEMO_PERP_SHARE of them on perps, the rest spot), so nearly every 1-minute
 # candle has trades and volume day and night (2026-12-21; was the simulation's rates).
 DEMO_RATE_PER_MIN = {
-    "continuous": 10.0, "closing_auction": 8.0, "overnight": 8.0, "pre_open": 8.0,
-    "opening_auction": 8.0, "weekend_holiday": 4.0, "halted": 0.5,
+    "continuous": 14.0, "closing_auction": 12.0, "overnight": 12.0, "pre_open": 12.0,
+    "opening_auction": 12.0, "weekend_holiday": 6.0, "halted": 0.5,
 }
+DEMO_PERP_SHARE = 0.7                      # the trader page charts perps
 # Part of that flow rests as passive limit orders near the fair price, as other traders
 # would post, so prints land at many prices rather than only the bots' best bid and ask:
 # buy at fair * exp(-|N(0, offset)|), sell above; cancelled after the TTL if not filled.
