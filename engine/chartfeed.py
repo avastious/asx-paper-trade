@@ -140,3 +140,33 @@ class DemoFlow:
                     svc.perps.place_perp(DEMO_PERP, tk, side, qty, now, order_type="market", leverage=2, tag="demo")
                 sent += 1
         return sent
+
+
+CANDLE_INTERVALS = (60, 300, 900, 3600)   # seconds offered by the trader page
+
+
+def candles(samples: list[dict], trades: list[dict], interval: int, field: str = "mark") -> list[dict]:
+    """OHLC candles of the perp mark (from the 5 s samples) with perp traded volume.
+
+    Paper perps trade thinly, so trade-price candles would be full of gaps; the mark is
+    defined at every sample. Times are UTC epoch seconds at the candle start. `fair` is the
+    last oracle fair price in the candle (the line drawn over the candles).
+    """
+    out: dict[int, dict] = {}
+    for s in samples:
+        v = s.get(field)
+        if v is None:
+            continue
+        t0 = int(s["t"] // interval * interval)
+        c = out.get(t0)
+        if c is None:
+            out[t0] = c = {"time": t0, "open": v, "high": v, "low": v, "close": v, "volume": 0.0, "fair": None}
+        c["high"], c["low"], c["close"] = max(c["high"], v), min(c["low"], v), v
+        f = s.get("fair") if s.get("fair") is not None else s.get("oracle")
+        if f is not None:
+            c["fair"] = f
+    for tr in trades:
+        c = out.get(int(tr["t"] // interval * interval))
+        if c is not None:
+            c["volume"] += tr["qty"] * tr["price"]
+    return [out[k] for k in sorted(out)]

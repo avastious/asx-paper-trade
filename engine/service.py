@@ -69,7 +69,7 @@ from config.market import (
 )
 from config.perps import INSURANCE_ACCOUNT, PERP_STARTING_CASH
 from engine.exchange import Exchange
-from engine.chartfeed import ChartRecorder, DemoFlow, trades_json
+from engine.chartfeed import CANDLE_INTERVALS, ChartRecorder, DemoFlow, candles, trades_json
 from engine.feed import feed_health, ticker_feed_status
 from engine.funding import funding_rate
 from engine.perps import ISO_SEP, PerpExchange
@@ -96,11 +96,25 @@ def cached_day_sigma(ticker: str, day) -> float:
 
 
 
-CHART_PAGE = Path(__file__).resolve().parent / "static" / "chart.html"
+STATIC = Path(__file__).resolve().parent / "static"
+CHART_PAGE = STATIC / "chart.html"
+TRADE_PAGE = STATIC / "trade.html"
+VENDOR_FILES = {"lightweight-charts.js": "application/javascript; charset=utf-8",
+                "LICENSE-lightweight-charts": "text/plain; charset=utf-8"}
 
 
 class HtmlPage(str):
     """A handler result sent as text/html instead of JSON."""
+    content_type = "text/html; charset=utf-8"
+
+
+class StaticFile(HtmlPage):
+    """A handler result sent as a static file with its own content type."""
+
+    def __new__(cls, text: str, content_type: str):
+        obj = super().__new__(cls, text)
+        obj.content_type = content_type
+        return obj
 
 class MarketService:
     def __init__(self, store: Path = MARKET_DIR, oracle_file: Path = ORACLE_FILE, tickers=MARKET_TICKERS,
@@ -275,6 +289,15 @@ class MarketService:
                     return 200, HtmlPage(CHART_PAGE.read_text(encoding="utf-8"))
                 if url.path.startswith("/chart/"):
                     return self._chart_get(url.path, q)
+                if url.path in ("/trade", "/trade/"):
+                    return 200, HtmlPage(TRADE_PAGE.read_text(encoding="utf-8"))
+                if url.path == "/trade/candles":
+                    return self._candles_get(q)
+                if url.path.startswith("/static/vendor/"):
+                    name = url.path.rsplit("/", 1)[-1]
+                    if name not in VENDOR_FILES:
+                        return 404, {"error": "unknown file"}
+                    return 200, StaticFile((STATIC / "vendor" / name).read_text(encoding="utf-8"), VENDOR_FILES[name])
                 if url.path == "/health":
                     return 200, {"now": now.isoformat(), "oracle_file": str(self.oracle_file),
                                  "oracle_generated_at": None if self.oracle_generated_at is None
@@ -363,7 +386,9 @@ class MarketService:
             recs = {r["ticker"]: r for r in self._records}
             return 200, [{"ticker": tk, "state": (recs.get(tk) or {}).get("state"),
                           "announcement": ((recs.get(tk) or {}).get("announcement") or {}).get("rule"),
-                          "headline": ((recs.get(tk) or {}).get("announcement") or {}).get("headline")}
+                          "headline": ((recs.get(tk) or {}).get("announcement") or {}).get("headline"),
+                          "delayed_price": (recs.get(tk) or {}).get("delayed_price"),
+                          "oracle_source": (recs.get(tk) or {}).get("oracle_source")}
                          for tk in self.tickers]
         tk = q.get("ticker")
         if tk not in self.tickers:
@@ -377,6 +402,19 @@ class MarketService:
         except ValueError:
             return 400, {"error": "since, since_spot and since_perp are numbers"}
         return 404, {"error": "chart endpoints: /chart/tickers, /chart/series, /chart/trades"}
+
+    def _candles_get(self, q: dict) -> tuple[int, object]:
+        tk = q.get("ticker")
+        if tk not in self.tickers:
+            return 404, {"error": "unknown ticker", "tickers": self.tickers}
+        try:
+            interval = int(q.get("interval", 60))
+        except ValueError:
+            interval = 0
+        if interval not in CANDLE_INTERVALS:
+            return 400, {"error": f"interval must be one of {list(CANDLE_INTERVALS)} seconds"}
+        trades = trades_json(self.perps, tk, 0, limit=20_000, kind="perp")
+        return 200, {"ticker": tk, "interval": interval, "candles": candles(self.chart.get(tk), trades, interval)}
 
     def _insurance_value(self) -> float | None:
         try:
@@ -495,7 +533,7 @@ def start_http_server(svc: MarketService, host: str = MARKET_HTTP_HOST, port: in
             html = isinstance(obj, HtmlPage)
             data = (str(obj) if html else json.dumps(obj)).encode("utf-8")
             self.send_response(code)
-            self.send_header("Content-Type", "text/html; charset=utf-8" if html else "application/json")
+            self.send_header("Content-Type", obj.content_type if html else "application/json")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
