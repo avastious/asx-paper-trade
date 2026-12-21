@@ -119,15 +119,16 @@ def test_drivers_due_after_bar_boundary_with_grace():
 
 
 def test_daily_due():
-    # During trading: every 5 minutes for quotes.
+    # During trading: every minute for quotes.
     # have_latest_final: the cache holds the bar of the latest session that should be final by now
     # (today's from the anchor + 30 min, else the previous session's).
     assert daily_due(syd("2026-12-15", "11:00"), syd("2026-12-15", "10:54"), have_latest_final=True)
-    assert not daily_due(syd("2026-12-15", "11:00"), syd("2026-12-15", "10:58"), have_latest_final=True)
+    assert daily_due(syd("2026-12-15", "11:00"), syd("2026-12-15", "10:59"), have_latest_final=True)
+    assert not daily_due(syd("2026-12-15", "11:00"), syd("2026-12-15", "10:59:30"), have_latest_final=True)
     # Quotes continue through the closing auction (they give the provisional anchor) ...
-    assert not daily_due(syd("2026-12-15", "16:20"), syd("2026-12-15", "16:18"), have_latest_final=True)
+    assert not daily_due(syd("2026-12-15", "16:20"), syd("2026-12-15", "16:19:30"), have_latest_final=True)
     assert daily_due(syd("2026-12-15", "16:20"), syd("2026-12-15", "16:14"), have_latest_final=True)
-    # ... then every 5 minutes until the final bar is in, then nothing.
+    # ... then every minute until the final bar is in, then nothing.
     assert daily_due(syd("2026-12-15", "16:41"), syd("2026-12-15", "16:36"), have_latest_final=False)
     assert not daily_due(syd("2026-12-15", "17:30"), syd("2026-12-15", "16:41"), have_latest_final=True)
     assert not daily_due(syd("2026-12-19", "12:00"), syd("2026-12-18", "16:45"), have_latest_final=True)
@@ -166,6 +167,10 @@ def test_tick_publishes_latest_and_history_with_mark(cache_data, tmp_path):
     lines = (tmp_path / "history" / "2026-12-15.jsonl").read_text(encoding="utf-8").splitlines()
     recs = [json.loads(x) for x in lines]
     assert len(recs) == 2 and all(r["mark"] == "08:00" for r in recs)
+    # 5 s ticks: the mark is labelled on its first tick only, not on every tick in its minute
+    pub.tick(syd("2026-12-15", "08:01:05"))
+    latest = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
+    assert all(p["mark"] is None for p in latest["prices"])
 
 
 @needs_cache

@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from config.live import (
-    DRIVER_STALE_AFTER_MINUTES, FUTURES_DAILY_BREAK, LIVE_RIDGE_ALPHAS, LIVE_TICKERS, NEW_YORK_TZ,
+    DRIVER_STALE_AFTER_MINUTES, FUTURES_DAILY_BREAK, LIVE_RIDGE_ALPHAS, LIVE_TICKERS, NEW_YORK_TZ, NOWCAST_HOLD_MAX_MINUTES,
     OPEN_SCHEDULE, QUOTE_STALE_AFTER_MINUTES, US_EQUITY_CLOSE, US_EQUITY_OPEN,
 )
 from config.universe import US_LISTINGS
@@ -127,7 +127,8 @@ class FairPriceEngine:
         self.alphas = tuple(alphas)
         self.schedule = schedule
         self.quotes = dict(quotes or {})
-        self.nowcaster = None                       # oracle/nowcast.Nowcaster, live only
+        self.nowcaster = None
+        self.nowcast_hold: dict[str, tuple[float, pd.Timestamp]] = {}   # set by the publisher                       # oracle/nowcast.Nowcaster, live only
         self.halted = set(halted)
         self.frozen = dict(frozen or {})
         self.model_dir = model_dir
@@ -207,6 +208,15 @@ class FairPriceEngine:
         if any(fp.stale.values()):
             fp.flags.append("stale_drivers:" + ",".join(k for k, v in fp.stale.items() if v))
 
+    def _nowcast_fitting(self, day: date) -> bool:
+        return self.nowcaster is not None and self.nowcaster.fitted_for != day
+
+    def _hold_value(self, tk: str, now: pd.Timestamp) -> float | None:
+        h = self.nowcast_hold.get(tk)
+        if h is None or now - h[1] > pd.Timedelta(minutes=NOWCAST_HOLD_MAX_MINUTES):
+            return None
+        return h[0]
+
     def _fresh_quote(self, tk: str, day: date, now: pd.Timestamp) -> Quote | None:
         q = self.quotes.get(tk)
         if q is None or q.session_date != day or not q.as_of < now:
@@ -240,7 +250,12 @@ class FairPriceEngine:
         quote = self._fresh_quote(tk, today, now)
         open_print = self.data.open_print(tk, today, now, self.schedule)
         holding = state is SessionState.CLOSING_AUCTION
-        if quote is not None:
+        warm_hold = None if holding or self.nowcaster is None else self._hold_value(tk, now)
+        if quote is None and warm_hold is not None:
+            # just restarted, this stock's delayed price not fetched yet: hold the last nowcast
+            fp.oracle_source, fp.oracle_price = "hold_nowcast_fitting", warm_hold
+            fp.flags.append("nowcast_warming_up")
+        elif quote is not None:
             fp.oracle_source = "hold_last_price" if holding else "asx_delayed"
             fp.oracle_price, fp.delayed = quote.price, True
             fp.delayed_price = quote.price
@@ -249,6 +264,10 @@ class FairPriceEngine:
                 fp.oracle_source = "asx_nowcast"
                 fp.oracle_price = fp.fair_price = float(nc[0])
                 fp.band_lo, fp.band_hi = float(nc[1]), float(nc[2])
+            elif self._nowcast_fitting(today) and warm_hold is not None:
+                # models still being fitted after a restart: hold the last nowcast, don't jump to the raw price
+                fp.oracle_source, fp.oracle_price = "hold_nowcast_fitting", warm_hold
+                fp.flags.append("nowcast_fitting")
             if now - quote.as_of > pd.Timedelta(minutes=QUOTE_STALE_AFTER_MINUTES):
                 fp.flags.append("quote_stale")
                 fp.stale["asx_quote"] = True

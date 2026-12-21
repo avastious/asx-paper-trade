@@ -26,9 +26,10 @@ ANNOUNCEMENTS_URL = "https://asx.api.markitdigital.com/asx-research/1.0/companie
 USER_AGENT = "Mozilla/5.0 (asx-paper-market; local paper trading)"
 FETCH_TIMEOUT_SECONDS = 10
 
-# Polling: at most this many stocks per one-minute tick; a full round restarts every
-# POLL_ROUND_MINUTES (top 50: 5 ticks of 10, so each stock is checked every 5 minutes).
-POLL_MAX_PER_TICK = 10
+# Polling: at most this many stocks per 5-second publisher tick (so a slow reply never holds up
+# the fair price for long); a full round restarts every POLL_ROUND_MINUTES (top 50: 25 ticks of
+# 2, about 2 minutes, so each stock is checked every 5 minutes).
+POLL_MAX_PER_TICK = 2
 POLL_ROUND_MINUTES = 5
 
 WINDOW_INTRADAY = timedelta(hours=2)

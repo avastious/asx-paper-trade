@@ -107,7 +107,7 @@ class Nowcaster:
         return price * np.exp(r), price * np.exp(r + lo), price * np.exp(r + hi)
 
 
-def fetch_live_drivers(now, drivers=NOWCAST_DRIVERS) -> dict[str, pd.Series]:
+def fetch_live_drivers(now, drivers=NOWCAST_DRIVERS, yahoo: bool = True) -> dict[str, pd.Series]:
     """Current driver prices (network): Hyperliquid mids (one request, stamped now) and Yahoo
     1-minute bars (stamped by bar close; ES=F arrives about 10 minutes late on its own)."""
     import yfinance as yf
@@ -123,7 +123,7 @@ def fetch_live_drivers(now, drivers=NOWCAST_DRIVERS) -> dict[str, pd.Series]:
             if sym in mids:
                 out[n] = pd.Series([float(mids[sym])], index=pd.DatetimeIndex([now]))
     for n, (src, sym, _) in drivers.items():
-        if src == "yahoo":
+        if src == "yahoo" and yahoo:
             h = yf.Ticker(sym).history(period="1d", interval="1m")
             if len(h):
                 idx = h.index.tz_convert("UTC") + pd.Timedelta(minutes=1)

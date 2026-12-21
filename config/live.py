@@ -120,14 +120,26 @@ US_EQUITY_CLOSE = time(16, 0)
 # ---------------------------------------------------------------------------
 # Publisher service cadence.
 # ---------------------------------------------------------------------------
-SERVICE_TICK_SECONDS = 60
+# The fair price is published every 5 s so the perp mark (and the trader page's candles) moves
+# smoothly; Hyperliquid's oracle updates every few seconds. Slow sources keep their own cadence.
+SERVICE_TICK_SECONDS = 5
+# A live mark (22:01, 07:01, ...) is labelled on the first tick within this long after it.
+MARK_WINDOW_SECONDS = 60
 DRIVER_FETCH_EVERY_MINUTES = 10
-QUOTE_FETCH_EVERY_MINUTES = 5
+QUOTE_FETCH_EVERY_MINUTES = 1
 # Per-ticker daily/quote fetches are spread over ticks: at most this many per tick, so a wide
 # universe (Phase 4) never blocks one tick for minutes. A round of N tickers takes
-# ceil(N / DAILY_FETCH_MAX_PER_TICK) minutes; a new round starts once the last one is done
-# and QUOTE_FETCH_EVERY_MINUTES have passed since it began. 15 stocks: one tick, as before.
-DAILY_FETCH_MAX_PER_TICK = 25
+# ceil(N / DAILY_FETCH_MAX_PER_TICK) ticks; a new round starts once the last one is done
+# and QUOTE_FETCH_EVERY_MINUTES have passed since it began. 5 per 5 s tick: 50 stocks in
+# about 50 s, one Yahoo request a second rather than bursts.
+DAILY_FETCH_MAX_PER_TICK = 5
+# Yahoo nowcast inputs (ES=F, AUD/USD 1-minute bars) are re-read at most this often; the free
+# Hyperliquid mids are read every tick.
+NOWCAST_YAHOO_EVERY_SECONDS = 60
+# After a restart the nowcast models are refitted in the background (about a minute). Meanwhile
+# the oracle holds the last nowcast it published, if it is at most this old, rather than jumping
+# to the raw 20-minute-late price and back (source "hold_nowcast_fitting").
+NOWCAST_HOLD_MAX_MINUTES = 30
 HISTORY_EVERY_MINUTES = 5
 # Grace after a bar boundary (:00 / :30) before fetching drivers, so Yahoo has the closed bar.
 BAR_FETCH_GRACE_SECONDS = 30

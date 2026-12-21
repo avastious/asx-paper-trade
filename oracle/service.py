@@ -40,12 +40,12 @@ import pandas as pd
 
 from config.live import (
     ASX_FREE_DELAY_MINUTES, DAILY_FETCH_MAX_PER_TICK, HISTORY_EVERY_MINUTES, HTTP_HOST, HTTP_PORT, LIVE_RIDGE_ALPHAS, LIVE_TICKERS,
-    OPEN_SCHEDULE, SERVICE_TICK_SECONDS,
+    MARK_WINDOW_SECONDS, NOWCAST_YAHOO_EVERY_SECONDS, OPEN_SCHEDULE, SERVICE_TICK_SECONDS,
 )
 from config.universe import LIVE_DRIVERS
 from ingest.live import IncrementalUpdater, YahooFetcher, daily_due, drivers_due, latest_final_session
 from ingest.announcements import AnnouncementWatcher
-from ingest.durable import write_json
+from ingest.durable import read_json, write_json
 from oracle.nowcast import Nowcaster, fetch_live_drivers, fit_inputs
 from ingest.yahoo import DATA_DIR
 from oracle.engine import FairPrice, FairPriceEngine
@@ -56,7 +56,7 @@ LIVE_DIR = DATA_DIR / "live"
 REPLAY_DIR = DATA_DIR / "replay"
 BACKOFF_AFTER_ERRORS = 3
 BACKOFF = pd.Timedelta(minutes=15)
-MARK_WINDOW = pd.Timedelta(seconds=SERVICE_TICK_SECONDS)
+MARK_WINDOW = pd.Timedelta(seconds=MARK_WINDOW_SECONDS)
 HISTORY_FIELDS = [
     "now", "ticker", "state", "oracle_source", "oracle_price", "delayed", "target_session", "model_label", "model_weights",
     "fair_price", "band_lo", "band_hi", "r_hat", "anchor_session", "anchor_close", "anchor_close_adj",
@@ -80,6 +80,18 @@ def mark_label(fp: FairPrice, now: pd.Timestamp) -> str | None:
         if mark <= now < mark + MARK_WINDOW:
             return label
     return None
+
+
+def previous_nowcasts(path: Path) -> dict[str, tuple[float, pd.Timestamp]]:
+    """Nowcast prices from the last latest.json written (before a restart), for the hold while
+    the models are refitted. Unreadable or missing file: nothing to hold."""
+    try:
+        d = read_json(path)
+        t = pd.Timestamp(d["generated_at"])
+        return {r["ticker"]: (float(r["oracle_price"]), t) for r in d["prices"]
+                if r.get("oracle_source") == "asx_nowcast" and r.get("oracle_price")}
+    except Exception:  # noqa: BLE001 - no hold; the delayed price is used as before
+        return {}
 
 
 class Publisher:
@@ -117,8 +129,11 @@ class Publisher:
                                "last_driver_sample": None, "error": None}
         if nowcast:
             self.engine.nowcaster = Nowcaster()
+            self.engine.nowcast_hold = previous_nowcasts(self.out_dir / "latest.json")
         self.ann_active: dict = {}
         self.last_published: dict[str, float] = {}
+        self.marks_done: set[tuple] = set()      # (ticker, target session, mark) already labelled
+        self._last_yahoo_drivers = None
         self.last_state: dict[str, str] = {}
         self.last_history_at: pd.Timestamp | None = None
 
@@ -220,8 +235,12 @@ class Publisher:
                 finally:
                     st["fitting"] = False
             threading.Thread(target=run, daemon=True).start()
+        yahoo = (self._last_yahoo_drivers is None
+                 or now - self._last_yahoo_drivers >= pd.Timedelta(seconds=NOWCAST_YAHOO_EVERY_SECONDS))
         try:
-            nc.observe_drivers(fetch_live_drivers(now))
+            nc.observe_drivers(fetch_live_drivers(now, yahoo=yahoo))
+            if yahoo:
+                self._last_yahoo_drivers = now
             st["last_driver_sample"] = _iso(now)
         except Exception as err:  # noqa: BLE001 - stale drivers: predict() falls back
             st["error"] = f"drivers: {type(err).__name__}: {err}"[:200]
@@ -251,7 +270,13 @@ class Publisher:
         self.engine.halted = halted
         self.engine.frozen = {tk: self.last_published[tk] for tk in halted if tk in self.last_published}
         results = self.engine.compute(now)
-        marks = {tk: mark_label(fp, now) for tk, fp in results.items()}
+        marks = {}
+        for tk, fp in results.items():        # each live mark is labelled once, on its first tick
+            label = mark_label(fp, now)
+            key = (tk, fp.target_session, label)
+            marks[tk] = None if label is None or key in self.marks_done else label
+            if marks[tk] is not None:
+                self.marks_done.add(key)
         self._write_latest(now, results, marks)
         changed = any(self.last_state.get(tk) != fp.state.value for tk, fp in results.items())
         periodic = self.last_history_at is None or now - self.last_history_at >= self.history_every
@@ -262,6 +287,8 @@ class Publisher:
             self.last_state[tk] = fp.state.value
             if fp.oracle_price is not None and tk not in halted:
                 self.last_published[tk] = fp.oracle_price
+            if fp.oracle_source == "asx_nowcast":
+                self.engine.nowcast_hold[tk] = (fp.oracle_price, now)
         return results
 
     def _write_latest(self, now, results, marks) -> None:
@@ -427,8 +454,8 @@ def main() -> None:
         while True:
             now = pd.Timestamp.now(tz="UTC")
             pub.tick(now)
-            nxt = now.floor("min") + pd.Timedelta(seconds=SERVICE_TICK_SECONDS)
-            _time.sleep(max(1.0, (nxt - pd.Timestamp.now(tz="UTC")).total_seconds() + 0.5))
+            nxt = now.floor(f"{SERVICE_TICK_SECONDS}s") + pd.Timedelta(seconds=SERVICE_TICK_SECONDS)
+            _time.sleep(max(0.5, (nxt - pd.Timestamp.now(tz="UTC")).total_seconds() + 0.2))
     except KeyboardInterrupt:
         pass
     finally:

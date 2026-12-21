@@ -13,7 +13,7 @@ NOW = pd.Timestamp("2026-12-15T00:00:00Z")      # 11:00 Sydney, continuous
 
 
 def test_daily_fetches_are_spread_over_ticks(tmp_path):
-    assert DAILY_FETCH_MAX_PER_TICK == 25
+    assert DAILY_FETCH_MAX_PER_TICK == 5
     tickers = [f"T{i:02d}.AX" for i in range(60)]
     bars = pd.DataFrame({"open": [1.0], "close": [1.0]}, index=pd.Index([date(2026, 12, 14)], name="session_date"))
     data = MarketData({t: bars for t in tickers}, {})
@@ -22,13 +22,14 @@ def test_daily_fetches_are_spread_over_ticks(tmp_path):
     pub.updater.update_daily = lambda tk, now: (calls.append((tk, now)) or (bars.iloc[:0], None))
     pub._last_driver_fetch = NOW                      # drivers are not the point here
     counts = []
-    for k in range(6):
+    for k in range(16):                               # 5 s ticks
         n0 = len(calls)
-        t = NOW + pd.Timedelta(minutes=k)
+        t = NOW + pd.Timedelta(seconds=5 * k)
         pub._last_driver_fetch = t
         pub._fetch(t)
         counts.append(len(calls) - n0)
-    assert counts == [25, 25, 10, 0, 0, 25]           # a round of 60, then the next round at +5 min
+    assert counts == [5] * 16                          # 60 stocks over 12 ticks (55 s); the next round at +60 s
+    assert calls[60][1] == NOW + pd.Timedelta(minutes=1)
     assert sorted({tk for tk, _ in calls[:60]}) == tickers
 
 

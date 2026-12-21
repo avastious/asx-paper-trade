@@ -95,3 +95,52 @@ def test_engine_uses_the_nowcast_in_the_day_session_only():
     fp = eng.compute_one("BHP.AX", now)
     assert fp.oracle_source == "asx_nowcast" and abs(fp.oracle_price - 10.1) < 1e-9 and fp.delayed_price == 10.0
     assert fp.band_lo < fp.oracle_price < fp.band_hi
+
+
+def test_engine_holds_the_last_nowcast_while_the_models_are_fitted():
+    """After a restart the models are refitted in the background. Until then the oracle holds the
+    last nowcast it published (if recent), not the raw 20-minute-late price."""
+    from datetime import date
+
+    from oracle.engine import FairPriceEngine
+    from oracle.marketdata import MarketData, Quote
+    from session.state import session_times
+
+    class Fitting:
+        fitted_for = None
+
+        def predict(self, tk, now, as_of, price):
+            return None
+
+    day = date(2026, 12, 15)
+    bars = pd.DataFrame({"open": [10.0], "close": [10.0]}, index=pd.Index([date(2026, 12, 14)], name="session_date"))
+    eng = FairPriceEngine(MarketData({"BHP.AX": bars}, {}), ["BHP.AX"], (1.0,), "single")
+    now = session_times(day, "BHP.AX", "single").continuous_start + pd.Timedelta(hours=1)
+    eng.quotes["BHP.AX"] = Quote(10.2, 10.0, day, now - pd.Timedelta(minutes=20), now)
+    eng.nowcaster = Fitting()
+    eng.nowcast_hold = {"BHP.AX": (10.1, now - pd.Timedelta(minutes=2))}
+    fp = eng.compute_one("BHP.AX", now)
+    assert fp.oracle_source == "hold_nowcast_fitting" and fp.oracle_price == 10.1 and fp.delayed_price == 10.2
+    eng.nowcast_hold = {"BHP.AX": (10.1, now - pd.Timedelta(hours=2))}          # too old: the delayed price
+    assert eng.compute_one("BHP.AX", now).oracle_source == "asx_delayed"
+    eng.nowcast_hold = {"BHP.AX": (10.1, now)}
+    eng.nowcaster.fitted_for = day                                               # fitted, no model for it
+    assert eng.compute_one("BHP.AX", now).oracle_source == "asx_delayed"
+    del eng.quotes["BHP.AX"]                                                     # delayed price not fetched yet
+    fp = eng.compute_one("BHP.AX", now)
+    assert fp.oracle_source == "hold_nowcast_fitting" and fp.oracle_price == 10.1
+
+
+def test_previous_nowcasts_read_from_the_last_publish(tmp_path):
+    import json
+
+    from oracle.service import previous_nowcasts
+
+    p = tmp_path / "latest.json"
+    assert previous_nowcasts(p) == {}
+    p.write_text(json.dumps({"generated_at": "2026-12-15T01:00:00+00:00", "prices": [
+        {"ticker": "BHP.AX", "oracle_source": "asx_nowcast", "oracle_price": 45.1},
+        {"ticker": "CBA.AX", "oracle_source": "asx_delayed", "oracle_price": 160.0}]}), encoding="utf-8")
+    assert previous_nowcasts(p) == {"BHP.AX": (45.1, pd.Timestamp("2026-12-15T01:00:00Z"))}
+    p.write_bytes(b"\0" * 20)
+    assert previous_nowcasts(p) == {}
