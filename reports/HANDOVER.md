@@ -14,13 +14,11 @@ is phase 6. It was split between three agents:
 
 | Agent's brief | State | Branch |
 |---|---|---|
-| A: use Hyperliquid's 24/7 markets for overnight and weekend prices, if they backtest better | **Still running, no results, nothing adopted** | `worktree-agent-ab52cdec505938170` (local); to be pushed as `workstream-a-accuracy` |
+| A: use Hyperliquid's 24/7 markets for overnight and weekend prices, if they backtest better | **Done and reviewed; not merged, one fix needed first** | `workstream-a-accuracy` |
 | B: markets page, simpler trade page, ASX 200 perp | Done, merged to main | none left to merge |
 | C: package for a free cloud host | Done, merged to main; not deployed | `workstream-c-cloud` (same as main) |
 
-Only A is left to review, test and merge. It runs inside the old chat: closing that chat
-before it finishes stops it. Its files, committed or not, are in
-`.claude/worktrees/agent-ab52cdec505938170`.
+Only A is left to merge, if the user agrees.
 
 ## Run and test
 
@@ -35,11 +33,19 @@ before it finishes stops it. Its files, committed or not, are in
 
 ## A: accuracy
 
-Question: do Hyperliquid's free 24/7 trade.xyz perps (SP500, XYZ100, GOLD, CL, COPPER,
-JP225 and others) beat the current model at real opens, above all Friday close to Monday
-open? Adopt only if better out of sample. It must run on the PC (needs Yahoo, Hyperliquid and
-the cache). Results will go in `reports/accuracy_xyz.md`. It owns `oracle/`, `fairvalue/`,
-`backtest/`, `ingest/`, `config/live.py` and `config/universe*.py` until handed over.
+Numbers: `reports/accuracy_xyz.md` on its branch. 07:00 MAE 74.2 to 73.8 bps on all days, 70.7 to
+70.1 after weekends: small and not statistically significant, but the same way at every snapshot.
+It also fixes the ASX 200: on main, XJO's indicated open is stuck near the last close (07:00 MAE
+40.4 bps for the previous close, 31.1 with the fix). Direction after weekends is slightly worse
+(63.3% to 62.4%).
+
+Reviewed in the cloud session (the backtest itself was not re-run: no data there). No look-ahead or
+UTC problems in the live code. **One bug to fix with the merge:** `live_features` checks the age of
+the current perp price but not of the price at the ASX close. With a gap in `data/hl1h_*.csv` (service
+off, then a holiday longer than the 3 days re-read each hour, such as Christmas) it uses a price from
+days before the close. A test case gave +296 bps where the true move was 0. Fix: use Yahoo when the
+bar at the close is over 90 minutes old, and set `XYZ_HOURLY_FETCH_DAYS` to 10. Merged locally with
+this fix and the new XJO contracts: 398 passed, 25 skipped.
 
 ## C: cloud
 
@@ -71,7 +77,8 @@ password steps themselves.
 
 ## Next steps
 
-1. Finish A; adopt or reject on its numbers.
+1. If the user agrees, merge A with the fix above, then check `latest.json` live: a sensible `^AXJO`
+   band and `xyz:` names in `drivers_asof`.
 2. Build the Docker image (only needed for the Railway fallback).
 3. User decides on the host; then deploy, and stop the PC auto-start if its state is moved.
 4. Log retention (needs the user's OK). Simulated labels and smaller XJO contracts are done.
