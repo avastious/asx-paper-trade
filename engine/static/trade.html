@@ -65,15 +65,17 @@ button{cursor:pointer}
 .bigprice.tick-up{color:var(--long)} .bigprice.tick-down{color:var(--short)}
 .px-block small{font-size:11px;color:var(--faint)}
 .hstat{display:flex;flex-direction:column;gap:2px;flex:none}
-.hstat span:first-child{font-size:11px;color:var(--faint)}
-.hstat span:last-child{font-size:12.5px}
+.hstat>span:first-child{font-size:11px;color:var(--faint)}
+.hstat>span:last-child{font-size:12.5px}
 .state-chip{font-size:11px;font-weight:600;padding:2px 7px;border-radius:var(--r-chip);background:var(--raise);color:var(--muted)}
 .state-chip.live{color:var(--long);background:var(--long-wash)}
 .ann-chip{font-size:11px;font-weight:600;padding:2px 7px;border-radius:var(--r-chip);background:var(--short-wash);color:var(--short);max-width:320px;overflow:hidden;text-overflow:ellipsis}
-.picker{position:fixed;z-index:20;width:340px;max-height:60vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-panel);box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.picker{position:fixed;z-index:20;width:340px;max-width:calc(100vw - 16px);max-height:60vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-panel);box-shadow:0 12px 40px rgba(0,0,0,.5)}
 .picker input{margin:10px;padding:8px 10px;background:var(--raise);border:1px solid var(--line);border-radius:var(--r-ctl);outline:none}
 .picker ul{list-style:none;margin:0;padding:0 0 6px;overflow:auto}
-.picker li{display:grid;grid-template-columns:1fr auto auto;gap:12px;padding:6px 14px;cursor:pointer}
+.picker li{display:grid;grid-template-columns:1fr auto auto;gap:12px;padding:7px 14px;cursor:pointer;align-items:center}
+.picker li .pn{display:flex;flex-direction:column;min-width:0}
+.picker li .pn span{font-size:11.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .picker li:hover,.picker li.sel{background:var(--raise)}
 .picker li .faint{font-size:11.5px}
 
@@ -154,10 +156,48 @@ td button:hover{border-color:var(--muted)}
 .empty{color:var(--faint);text-align:center;padding:26px 0}
 .ticklink{color:var(--text);cursor:pointer;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
 
+/* plain-words session and the details popover */
+.px-block small b{font-weight:500}
+.sess{max-width:300px}
+.sess>span:last-child{white-space:normal;font-size:12px;color:var(--muted);line-height:1.3}
+.state-chip.overnight,.state-chip.weekend,.state-chip.opening{color:var(--accent);background:var(--accent-wash)}
+.state-chip.halted{color:var(--short);background:var(--short-wash)}
+.info-btn{flex:none;margin-left:auto;display:flex;align-items:center;gap:6px;background:var(--raise);border:1px solid var(--line);border-radius:var(--r-ctl);padding:5px 10px;color:var(--muted);font-size:12px}
+.info-btn:hover,.info-btn[aria-expanded=true]{color:var(--text);border-color:var(--muted)}
+.info-btn svg{width:14px;height:14px}
+.pop{position:fixed;z-index:20;width:360px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-panel);box-shadow:0 12px 40px rgba(0,0,0,.5);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.pop h4{margin:0;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.pop .kv{grid-template-columns:auto 1fr}
+.pop .kv span:nth-child(odd){white-space:nowrap}
+.pop .kv span:nth-child(even){white-space:normal}
+details.more summary{cursor:pointer;color:var(--muted);font-size:12px;list-style:none}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::before{content:"+ ";color:var(--faint)}
+details.more[open] summary::before{content:"− "}
+details.more[open]{display:flex;flex-direction:column;gap:10px}
+
 @media (max-width:1100px){
   .app{grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto auto minmax(360px,60vh) auto auto;height:auto}
   .ticker{grid-column:1/-1} .chartbox{grid-column:1/-1;grid-row:3} .book{grid-column:1;grid-row:4;height:420px}
   .side{grid-column:2;grid-row:4} .bottom{grid-column:1/-1;grid-row:5;height:320px}
+}
+/* phones: one column, chart then order entry, book, positions */
+@media (max-width:700px){
+  .app{display:flex;flex-direction:column;height:auto;padding:0 0 12px;gap:6px}
+  .app>*{border-radius:0}
+  .topbar{margin:0;padding:0 12px;gap:12px;height:48px}
+  .brand .word,.top-right .acct-id{display:none}
+  .nav a{padding:0 8px}
+  .ticker{flex-wrap:wrap;gap:8px 18px;padding:8px 12px 10px;overflow:visible;white-space:normal}
+  .coin-btn{padding-left:0}
+  .info-btn{margin-left:0}
+  .sess{max-width:none;flex-basis:100%}
+  .chartbox{height:340px;flex:none}
+  .side{order:4;overflow:visible}
+  .book{order:5;height:380px;flex:none}
+  .bottom{order:6;min-height:220px}
+  .tbl-wrap{overflow-x:auto}
+  .ohlc .v,.ohlc span:nth-child(n+6){display:none}
 }
 </style>
 </head>
@@ -166,14 +206,14 @@ td button:hover{border-color:var(--muted)}
   <header class="topbar">
     <div class="brand">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 17l5-6 4 3 6-8 3 3"/><path d="M3 21h18"/></svg>
-      ASX 24/7 <span class="paper">PAPER</span>
+      <span class="word">ASX 24/7</span> <span class="paper">PAPER</span>
     </div>
     <nav class="nav" aria-label="Pages">
+      <a href="/markets">Markets</a>
       <a href="/trade" aria-current="page">Trade</a>
-      <a href="/chart">Back end</a>
     </nav>
     <div class="top-right">
-      <span>Account <b id="acctId" style="color:var(--text)">…</b></span>
+      <span class="acct-id">Account <b id="acctId" style="color:var(--text)">…</b></span>
       <span>Equity <b id="acctEq" style="color:var(--text)">…</b></span>
       <span class="conn" id="conn"><span class="dot"></span><span id="connTxt">Connecting</span></span>
     </div>
@@ -186,14 +226,13 @@ td button:hover{border-color:var(--muted)}
       <span class="lev-chip" id="levChip">10x</span>
       <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
-    <div class="px-block"><span class="bigprice" id="markPx">…</span><small>Mark</small></div>
-    <div class="hstat"><span>Fair price (now)</span><span id="fairPx">…</span></div>
-    <div class="hstat"><span>ASX price (20 min late)</span><span id="delayedPx">…</span></div>
-    <div class="hstat"><span>24h change</span><span id="chg">…</span></div>
-    <div class="hstat"><span>80% band</span><span id="band">…</span></div>
-    <div class="hstat"><span>Funding / next</span><span><span id="fund">…</span> <span class="faint" id="nextFund"></span></span></div>
-    <div class="hstat"><span>Session</span><span><span class="state-chip" id="stateChip">…</span></span></div>
+    <div class="px-block"><span class="bigprice" id="markPx">…</span><small><b id="chg">…</b> since ASX close</small></div>
+    <div class="hstat" id="indBox" hidden><span>Indicated open <span id="indFor"></span></span><span><span id="indPx">…</span> <span id="indPct"></span></span></div>
+    <div class="hstat"><span>24h volume</span><span id="vol24">…</span></div>
+    <div class="hstat sess"><span><span class="state-chip" id="stateChip">…</span></span><span id="stateTxt">…</span></div>
     <span class="ann-chip" id="annChip" hidden></span>
+    <button class="info-btn" id="infoBtn" aria-haspopup="dialog" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>Price details</button>
   </section>
 
   <section class="chartbox" aria-label="Chart">
@@ -239,25 +278,27 @@ td button:hover{border-color:var(--muted)}
     </div>
     <div class="fld">
       <label for="qty"><span>Size</span><span id="notional" class="faint"></span></label>
-      <div class="inp"><input id="qty" inputmode="numeric" autocomplete="off" placeholder="0"><span>shares</span></div>
+      <div class="inp"><input id="qty" inputmode="numeric" autocomplete="off" placeholder="0"><span id="unitTxt">shares</span></div>
       <div class="pcts"><button data-pct="25">25%</button><button data-pct="50">50%</button><button data-pct="75">75%</button><button data-pct="100">Max</button></div>
     </div>
     <div class="fld">
       <label for="lev"><span>Leverage</span><span><b id="levVal">5</b>x <span class="faint">of max <span id="levMax">10</span>x</span></span></label>
       <input type="range" id="lev" min="1" max="10" step="1" value="5">
     </div>
-    <div class="seg" id="modeSeg">
-      <button data-mode="cross" aria-pressed="true">Cross</button>
-      <button data-mode="isolated" aria-pressed="false">Isolated</button>
-    </div>
-    <label class="chk"><input type="checkbox" id="reduceOnly"> Reduce only</label>
     <button class="submit buy" id="submitBtn">Buy / Long</button>
+    <details class="more">
+      <summary>More options</summary>
+      <div class="seg" id="modeSeg" title="Cross: one balance backs all positions. Isolated: this position has its own margin.">
+        <button data-mode="cross" aria-pressed="true">Cross margin</button>
+        <button data-mode="isolated" aria-pressed="false">Isolated</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="reduceOnly"> Reduce only (only close)</label>
+    </details>
     <div class="msg" id="msg" role="status"></div>
     <div class="kv">
       <span>Order value</span><span id="ordVal">–</span>
       <span>Margin required</span><span id="ordMargin">–</span>
-      <span>Fee (taker 4.5 bps)</span><span id="ordFee">–</span>
-      <span>Max leverage now</span><span id="maxLevNow">–</span>
+      <span>Fee</span><span id="ordFee">–</span>
     </div>
     <div class="hr"></div>
     <h3>Account</h3>
@@ -265,10 +306,9 @@ td button:hover{border-color:var(--muted)}
       <span>Equity</span><span id="aEq">–</span>
       <span>Cash</span><span id="aCash">–</span>
       <span>Margin used</span><span id="aIm">–</span>
-      <span>Maintenance</span><span id="aMm">–</span>
       <span>Free margin</span><span id="aFree">–</span>
     </div>
-    <p class="note">Paper money only, AUD 100,000 to start. The fair price is the 20-minute-late ASX price carried forward to now with live drivers during the day, and the overnight model after the close. Bots quote around it 24/7; there are no auctions on this book.</p>
+    <p class="note">Paper money only: A$100,000 to start. Trade 24/7. While the ASX is shut the price comes from our overnight model; leverage is lower then (5x overnight, 3x at weekends).</p>
   </aside>
 
   <section class="bottom" aria-label="Positions and orders">
@@ -277,14 +317,29 @@ td button:hover{border-color:var(--muted)}
       <button class="tab" data-bt2="ord" aria-selected="false">Open orders <span class="faint" id="nOrd"></span></button>
       <button class="tab" data-bt2="fills" aria-selected="false">Fills</button>
     </div>
-    <div class="tbl-wrap" id="posPane"><table><thead><tr><th>Stock</th><th class="r">Size</th><th class="r">Value</th><th class="r">Entry</th><th class="r">Mark</th><th class="r">PnL</th><th class="r">Liq. price</th><th class="r">Leverage</th><th class="r"></th></tr></thead><tbody id="posBody"></tbody></table></div>
-    <div class="tbl-wrap" id="ordPane" hidden><table><thead><tr><th>Time</th><th>Stock</th><th>Side</th><th class="r">Price</th><th class="r">Size</th><th class="r">Filled</th><th class="r"></th></tr></thead><tbody id="ordBody"></tbody></table></div>
-    <div class="tbl-wrap" id="fillsPane" hidden><table><thead><tr><th>Time</th><th>Stock</th><th>Side</th><th class="r">Price</th><th class="r">Size</th><th class="r">Value</th></tr></thead><tbody id="fillsBody"></tbody></table></div>
+    <div class="tbl-wrap" id="posPane"><table><thead><tr><th>Market</th><th class="r">Size</th><th class="r">Value</th><th class="r">Entry</th><th class="r">Mark</th><th class="r">PnL</th><th class="r">Liq. price</th><th class="r">Leverage</th><th class="r"></th></tr></thead><tbody id="posBody"></tbody></table></div>
+    <div class="tbl-wrap" id="ordPane" hidden><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th class="r">Price</th><th class="r">Size</th><th class="r">Filled</th><th class="r"></th></tr></thead><tbody id="ordBody"></tbody></table></div>
+    <div class="tbl-wrap" id="fillsPane" hidden><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th class="r">Price</th><th class="r">Size</th><th class="r">Value</th></tr></thead><tbody id="fillsBody"></tbody></table></div>
   </section>
 </div>
 
-<div class="picker" id="picker" hidden role="dialog" aria-label="Choose a stock">
-  <input id="pickQ" placeholder="Search ASX code" autocomplete="off">
+<div class="pop" id="infoPop" hidden role="dialog" aria-label="Price details">
+  <h4>How this price is set</h4>
+  <div class="kv">
+    <span>Fair price now</span><span id="fairPx">–</span>
+    <span>Comes from</span><span id="srcTxt">–</span>
+    <span>ASX price (20 min late)</span><span id="delayedPx">–</span>
+    <span>Likely range (80%)</span><span id="band">–</span>
+    <span>Funding rate (hourly)</span><span id="fund">–</span>
+    <span>Next funding</span><span id="nextFund">–</span>
+    <span>Max leverage now</span><span id="maxLevNow">–</span>
+    <span>Contract</span><span id="unitNote">–</span>
+  </div>
+  <p class="note">The perp's price (mark) stays close to the fair price: market-making bots quote around it, and hourly funding pulls the two together. <a href="/chart">Back-end view</a></p>
+</div>
+
+<div class="picker" id="picker" hidden role="dialog" aria-label="Choose a market">
+  <input id="pickQ" placeholder="Search code or name" autocomplete="off">
   <ul id="pickList" role="listbox"></ul>
 </div>
 
@@ -296,18 +351,31 @@ const SYD = "Australia/Sydney";
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const C = {panel: css("--panel"), line: css("--line-soft"), muted: css("--muted"), faint: css("--faint"),
            long: css("--long"), short: css("--short"), raise: css("--raise")};
-const STATE_NAMES = {continuous: "Continuous", closing_auction: "Closing", overnight: "Overnight",
-  pre_open: "Pre-open", opening_auction: "Opening", weekend: "Weekend / holiday", halted: "Halted"};
+// Where the fair price comes from, in plain words (oracle sources, config/market.py SESSION_POLICY).
+const SOURCE_WORDS = {model: "Overnight model: last ASX close moved with overseas markets",
+  hold_auction: "Held at the indicated open (ASX opening auction)",
+  hold_awaiting_open_print: "Indicated open, until the first ASX price arrives",
+  asx_nowcast: "ASX price (20 min late) carried forward to now",
+  hold_nowcast_fitting: "Last ASX-based price, while the model warms up",
+  asx_delayed: "ASX price, about 20 minutes late", asx_open_print: "ASX opening price",
+  hold_last_price: "Last ASX price (closing auction)", halted_frozen: "Frozen: trading halted on the ASX"};
 
-let ticker = localStorage.getItem("trade.ticker") || "CBA.AX";
+let mkts = {}, mktOrder = [];      // /api/markets rows by ticker, in page order (ASX 200 first)
+let ticker = new URLSearchParams(location.search).get("ticker") || localStorage.getItem("trade.ticker") || "^AXJO";
 let interval = +(localStorage.getItem("trade.interval") || 60);
 let side = "buy", otype = "market", mode = "cross";
 let acct = localStorage.getItem("trade.account");
+let acctKey = localStorage.getItem("trade.key") || Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
 let tickers = [], refs = {}, lastBook = null, lastMark = null, summary = null;
 let lastCandleTime = 0, candleKey = "";
 
-const code = tk => tk.replace(/\.AX$/, "");
-const dp = p => p == null ? 2 : (p < 0.1 ? 4 : p < 2 ? 3 : 2);
+const code = tk => mkts[tk]?.code || (tk === "^AXJO" ? "XJO" : tk.replace(/\.AX$/, ""));
+const unitOf = tk => mkts[tk]?.unit || "shares";
+const dp = p => p == null ? 2 : (p >= 1000 ? 1 : p < 0.1 ? 4 : p < 2 ? 3 : 2);   // the index (0.1-point steps) is the only market over 1,000
+const fmtPct = v => v == null || !isFinite(v) ? "–" : Math.abs(v) < 0.005 ? "0.00%" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(2) + "%";
+const fmtVol = v => { if (!v) return "–"; const u = [[1e9, "B"], [1e6, "M"], [1e3, "K"]].find(([k]) => v >= k);
+  return "$" + (u ? (v / u[0]).toFixed(v / u[0] >= 100 ? 0 : 1) + u[1] : v.toFixed(0)); };
+const dayName = iso => iso ? new Date(iso + "T12:00:00Z").toLocaleDateString("en-AU", {weekday: "short", timeZone: "UTC"}) : "";
 const fmtPx = (v, p) => v == null || !isFinite(v) ? "–" : v.toLocaleString("en-AU", {minimumFractionDigits: dp(p ?? v), maximumFractionDigits: dp(p ?? v)});
 const fmtAud = v => v == null || !isFinite(v) ? "–" : "$" + v.toLocaleString("en-AU", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const fmtInt = v => v == null ? "–" : Math.round(v).toLocaleString("en-AU");
@@ -316,19 +384,24 @@ const signCls = v => v > 0 ? "up" : v < 0 ? "down" : "";
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 async function api(path, body) {
-  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {cache: "no-store"});
+  const headers = {"X-Account-Key": acctKey, "X-Account-Id": acct || ""};   // the key proves this browser owns the account
+  if (body) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, body ? {method: "POST", headers, body: JSON.stringify(body)} : {cache: "no-store", headers});
   let data = null; try { data = await r.json(); } catch (e) {}
   return {status: r.status, data};
 }
 
 /* ---------- account ---------- */
-async function ensureAccount() {
-  if (!acct) { acct = "trader-" + Math.random().toString(36).slice(2, 8); }
+const randHex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
+const newAccountId = () => "trader-" + randHex(4);
+async function ensureAccount(tries = 3) {
+  localStorage.setItem("trade.key", acctKey);
+  if (!acct) acct = newAccountId();
   const r = await api("/perp/account?id=" + encodeURIComponent(acct));
   if (r.status === 404) {
     const c = await api("/perp/accounts", {id: acct});
-    if (c.status !== 200 && c.status !== 409) { acct = "trader-" + Math.random().toString(36).slice(2, 8); return ensureAccount(); }
-  }
+    if (c.status !== 200 && tries > 0) { acct = newAccountId(); return ensureAccount(tries - 1); }
+  } else if (r.status === 403 && tries > 0) { acct = newAccountId(); return ensureAccount(tries - 1); }
   localStorage.setItem("trade.account", acct);
   $("#acctId").textContent = acct;
 }
@@ -398,37 +471,41 @@ async function loadCandles(full) {
 
 
 /* ---------- header ---------- */
-let dayOpen = {};   // first candle close of the last 24 h, per ticker (from 1h candles)
-async function load24h() {
-  const r = await api(`/trade/candles?ticker=${encodeURIComponent(ticker)}&interval=3600`);
-  if (r.status === 200 && r.data.candles.length) dayOpen[ticker] = r.data.candles[0].open;
-}
-
 function renderHeader(rec) {
-  const r = refs[ticker];
+  const r = refs[ticker], mk = mkts[ticker];
   $("#coinName").textContent = code(ticker);
   $("#coinIco").textContent = code(ticker).slice(0, 3);
+  $("#unitTxt").textContent = unitOf(ticker);
+  if (mk) {
+    $("#chg").textContent = fmtPct(mk.change_pct); $("#chg").className = signCls(mk.change_pct);
+    $("#chg").title = mk.last_close == null ? "" : `Last ASX close ${fmtPx(mk.last_close)} (${mk.last_close_session})`;
+    $("#indBox").hidden = mk.indicated_open == null;
+    if (mk.indicated_open != null) {
+      $("#indPx").textContent = fmtPx(mk.indicated_open);
+      $("#indPct").textContent = fmtPct(mk.indicated_open_pct); $("#indPct").className = signCls(mk.indicated_open_pct);
+      $("#indFor").textContent = mk.indicated_open_for ? "(" + dayName(mk.indicated_open_for) + ")" : "";
+    }
+    $("#vol24").textContent = fmtVol(mk.volume_24h);
+    const chip = $("#stateChip");
+    chip.textContent = mk.status_label; chip.className = "state-chip " + mk.status;
+    $("#stateTxt").textContent = mk.status_text;
+    $("#unitNote").textContent = mk.unit_note || "1 share of " + mk.name;
+  }
   if (!r) return;
   const m = r.mark;
   const big = $("#markPx");
   if (lastMark != null && m !== lastMark) { big.classList.remove("tick-up", "tick-down"); void big.offsetWidth; big.classList.add(m > lastMark ? "tick-up" : "tick-down"); }
   lastMark = m;
   big.textContent = fmtPx(m);
-  $("#fairPx").textContent = fmtPx(r.oracle) + (r.oracle_source === "asx_nowcast" ? " · nowcast" : r.oracle_source === "model" ? " · model" : "");
+  $("#fairPx").textContent = fmtPx(r.oracle);
+  $("#srcTxt").textContent = SOURCE_WORDS[r.oracle_source] || r.oracle_source || "–";
   $("#delayedPx").textContent = rec && rec.delayed_price != null ? fmtPx(rec.delayed_price) : "–";
-  const o = dayOpen[ticker];
-  const chg = o ? (m / o - 1) * 100 : null;
-  $("#chg").textContent = chg == null ? "–" : (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%";
-  $("#chg").className = signCls(chg);
   $("#band").textContent = r.band_lo == null ? "–" : `${fmtPx(r.band_lo)} – ${fmtPx(r.band_hi)}`;
   const f = r.funding_estimate_hourly;
-  $("#fund").textContent = f == null ? "–" : (f * 100).toFixed(4) + "%";
+  $("#fund").textContent = f == null ? "–" : (f * 100).toFixed(4) + "%" + (f > 0 ? " (longs pay)" : f < 0 ? " (shorts pay)" : "");
   $("#fund").className = signCls(f);
   const mins = Math.max(0, Math.round((new Date(r.next_funding) - Date.now()) / 60000));
-  $("#nextFund").textContent = `${mins}m`;
-  const chip = $("#stateChip");
-  chip.textContent = STATE_NAMES[r.state] || r.state;
-  chip.className = "state-chip" + (r.state === "continuous" ? " live" : "");
+  $("#nextFund").textContent = `in ${mins}m`;
   $("#levChip").textContent = r.max_leverage + "x";
   const lev = $("#lev");
   if (+lev.max !== r.max_leverage) { lev.max = r.max_leverage; if (+lev.value > r.max_leverage) lev.value = r.max_leverage; }
@@ -438,7 +515,7 @@ function renderHeader(rec) {
   const ann = $("#annChip");
   if (t && t.announcement) { ann.hidden = false; ann.textContent = `${t.announcement}: ${t.headline || ""}`; ann.title = t.headline || ""; }
   else ann.hidden = true;
-  document.title = `${fmtPx(m)} ${code(ticker)} · ASX 24/7 (paper)`;
+  document.title = `${fmtPx(m)} ${code(ticker)}-PERP · ASX 24/7 (paper)`;
 }
 
 /* ---------- book & tape ---------- */
@@ -481,7 +558,7 @@ function renderAccount(s) {
   const all = [{...s, iso: null}, ...Object.entries(s.isolated || {}).map(([tk, v]) => ({...v, iso: tk}))];
   $("#acctEq").textContent = fmtAud(s.value);
   $("#aEq").textContent = fmtAud(s.value); $("#aCash").textContent = fmtAud(s.cash);
-  $("#aIm").textContent = fmtAud(s.initial); $("#aMm").textContent = fmtAud(s.maintenance);
+  $("#aIm").textContent = fmtAud(s.initial);
   $("#aFree").textContent = fmtAud(s.free_margin);
   const pos = all.flatMap(a => a.positions.map(p => ({...p, iso: a.iso})));
   const ords = all.flatMap(a => a.open_orders);
@@ -561,7 +638,7 @@ function updateEstimate() {
   const v = q * p;
   $("#notional").textContent = "≈ " + fmtAud(v);
   $("#ordVal").textContent = fmtAud(v); $("#ordMargin").textContent = fmtAud(v / lev);
-  $("#ordFee").textContent = otype === "market" ? fmtAud(v * 4.5e-4) : fmtAud(v * 1.5e-4) + " (maker)";
+  $("#ordFee").textContent = otype === "market" ? fmtAud(v * 4.5e-4) : fmtAud(v * 1.5e-4) + " if it rests";
 }
 function fillPct(pct) {
   const p = orderPrice(), lev = +$("#lev").value;
@@ -574,7 +651,7 @@ function showMsg(text, ok) { const m = $("#msg"); m.textContent = text; m.classN
 
 async function submitOrder() {
   const qty = parseInt($("#qty").value, 10);
-  if (!(qty > 0)) return showMsg("Enter a size in whole shares.");
+  if (!(qty > 0)) return showMsg(`Enter a size in whole ${unitOf(ticker)}.`);
   const body = {account: acct, ticker, side, qty, type: otype, leverage: +$("#lev").value, margin_mode: mode,
                 reduce_only: $("#reduceOnly").checked};
   if (otype === "limit") {
@@ -613,22 +690,24 @@ function openPicker() {
 function closePicker() { $("#picker").hidden = true; $("#coinBtn").setAttribute("aria-expanded", "false"); }
 function renderPicker() {
   const q = $("#pickQ").value.trim().toUpperCase();
-  const list = tickers.filter(t => !q || code(t.ticker).includes(q));
-  $("#pickList").replaceChildren(...list.map((t, i) => {
-    const li = el("li", (t.ticker === ticker ? "sel" : ""));
-    const r = refs[t.ticker];
-    li.append(el("span", null, code(t.ticker)), el("span", null, r ? fmtPx(r.mark) : "–"),
-              el("span", "faint", (r ? r.max_leverage + "x" : "") + (t.announcement ? " · " + t.announcement : "")));
-    li.onclick = () => { closePicker(); selectTicker(t.ticker); };
+  const list = mktOrder.map(tk => mkts[tk]).filter(m => !q || (m.code + " " + m.name).toUpperCase().includes(q));
+  $("#pickList").replaceChildren(...list.map(m => {
+    const li = el("li", (m.ticker === ticker ? "sel" : ""));
+    const pn = el("span", "pn"); const b = el("b", null, m.code); b.append(el("small", "faint", "-PERP"));
+    pn.append(b, el("span", null, m.name + (m.announcement ? " · " + m.announcement : "")));
+    li.append(pn, el("span", null, fmtPx(m.price)), el("span", signCls(m.change_pct), fmtPct(m.change_pct)));
+    li.onclick = () => { closePicker(); selectTicker(m.ticker); };
     return li;
   }));
 }
 
 async function selectTicker(tk) {
   ticker = tk; localStorage.setItem("trade.ticker", tk);
+  const url = new URL(location.href); url.searchParams.set("ticker", tk); history.replaceState(null, "", url);
   lastMark = null; lastBook = null; candleKey = ""; lastCandleTime = 0;
-  $("#price").value = ""; $("#msg").textContent = "";
-  await Promise.all([loadCandles(true), load24h()]);
+  $("#price").value = ""; $("#msg").textContent = ""; $("#qty").value = "";
+  renderHeader(oracleRecs[tk]);
+  await loadCandles(true);
   tick();
 }
 
@@ -659,6 +738,13 @@ async function slow() {
   if (tl.status === 200) tickers = tl.data;
   for (const t of tickers) oracleRecs[t.ticker] = {delayed_price: t.delayed_price};
 }
+async function loadMarkets() {
+  const r = await api("/api/markets");
+  if (r.status !== 200) return;
+  mkts = Object.fromEntries(r.data.markets.map(m => [m.ticker, m]));
+  mktOrder = r.data.markets.map(m => m.ticker);
+  if (!$("#picker").hidden) renderPicker();
+}
 
 /* ---------- wire up ---------- */
 document.querySelectorAll("#sideSeg button").forEach(b => b.onclick = () => setSide(b.dataset.side));
@@ -687,21 +773,35 @@ $("#pickQ").addEventListener("keydown", e => {
   if (e.key === "Escape") closePicker();
   if (e.key === "Enter") { const first = $("#pickList li"); if (first) first.click(); }
 });
-document.addEventListener("click", e => { if (!$("#picker").hidden && !e.target.closest("#picker,#coinBtn")) closePicker(); });
+document.addEventListener("click", e => {
+  if (!$("#picker").hidden && !e.target.closest("#picker,#coinBtn")) closePicker();
+  if (!$("#infoPop").hidden && !e.target.closest("#infoPop,#infoBtn")) closeInfo();
+});
+function closeInfo() { $("#infoPop").hidden = true; $("#infoBtn").setAttribute("aria-expanded", "false"); }
+$("#infoBtn").onclick = () => {
+  const pop = $("#infoPop");
+  if (!pop.hidden) return closeInfo();
+  const r = $("#infoBtn").getBoundingClientRect();
+  pop.hidden = false;
+  pop.style.top = (r.bottom + 6) + "px";
+  pop.style.left = Math.max(8, Math.min(r.right - pop.offsetWidth, window.innerWidth - pop.offsetWidth - 8)) + "px";
+  $("#infoBtn").setAttribute("aria-expanded", "true");
+};
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeInfo(); closePicker(); } });
 document.querySelectorAll(".ivl").forEach(x => x.setAttribute("aria-pressed", +x.dataset.iv === interval));
 window.addEventListener("resize", () => lastBook && renderBook(lastBook));
 
 (async () => {
   await ensureAccount();
-  await slow();
-  if (!tickers.some(t => t.ticker === ticker) && tickers.length) ticker = tickers[0].ticker;
+  await Promise.all([slow(), loadMarkets()]);
+  if (!mkts[ticker] && mktOrder.length) ticker = mktOrder[0];
   await selectTicker(ticker);
   refreshAccount();
   setInterval(tick, 1000);
   setInterval(refreshAccount, 2000);
   setInterval(() => loadCandles(false), 3000);
+  setInterval(loadMarkets, 3000);
   setInterval(slow, 15000);
-  setInterval(load24h, 60000);
 })();
 </script>
 </body>

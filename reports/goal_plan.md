@@ -64,3 +64,8 @@ which need a card for sign-up.
   the current model at every snapshot, overall and after weekends (top 50, 07:00 Monday MAE 70.7
   -> 70.1 bps, RMSE 104.7 -> 102.9), small but consistent. ^AXJO's open target is now rebuilt
   from its members (Yahoo's index open is the previous close). Details: `reports/accuracy_xyz.md`.
+- 2026-12-22 (B): markets page at / (ASX 200 first, 24/7 price, change since close, indicated open, 24 h volume, plain-words status), simpler mobile-friendly trade page with a price-details popover, and the ASX 200 as a perp-only market XJO-PERP quoted by the bots; notes in `reports/product_notes.md`.
+- 2026-12-22 (C): cloud-ready: env settings (`config/runtime.py`), public gateway with public mode
+  (`engine/gateway.py`), launcher with SIGTERM/backoff/watchdog, Dockerfile, `deploy/` guides;
+  recommended host Oracle Cloud Always Free (Sydney), fallback Railway Free
+  (`reports/cloud_hosting.md`). Sign-up awaits the user's approval.

@@ -34,7 +34,7 @@ def test_market_survives_zeroed_state(tmp_path):
     (store / "perps" / "state.json").write_bytes(b"\0" * 100)
     s = MarketService(store=store, oracle_file=tmp_path / "none.json", tickers=["BHP.AX"], day_sigma=lambda tk, d: 0.004)
     assert len(s.recovered) == 2 and all(".corrupt-" in r for r in s.recovered)
-    assert s.exchange.tickers == ["BHP.AX"] and s.perps.tickers == ["BHP.AX"]
+    assert s.exchange.tickers == ["BHP.AX"] and s.perps.tickers == ["BHP.AX", "^AXJO"]   # + the ASX 200 perp
     s.tick(pd.Timestamp("2026-12-15T00:00Z"))
     s.save()
     MarketService(store=store, oracle_file=tmp_path / "none.json", tickers=["BHP.AX"], day_sigma=lambda tk, d: 0.004)

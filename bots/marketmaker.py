@@ -5,13 +5,16 @@ On refresh the bot computes its desired ladder, keeps resting orders that alread
 match it (same side, price and remaining size, so they keep their time priority),
 cancels the rest, then places what is missing. Its exchange account is a "bot"
 account whose hard position limit per stock is inventory_limit_notional / F at start.
+A market in BOT_SIZE_SCALE (config/market.py: the ASX 200 perp) gets that multiple of
+the bot's sizes and inventory limit.
 """
+from dataclasses import replace
 import math
 from collections import Counter
 
 from bots.avellaneda import BotParams, Quote, build_quotes, needs_refresh
 from config.live import OPEN_SCHEDULE
-from config.market import LEARNING_FLOW_NORM_NOTIONAL, LEARNING_WEIGHT
+from config.market import BOT_SIZE_SCALE, LEARNING_FLOW_NORM_NOTIONAL, LEARNING_WEIGHT
 from engine.exchange import Exchange
 from engine.reference import Reference
 from session.state import session_times, sydney_date, to_utc
@@ -30,7 +33,7 @@ class MarketMakerBot:
             self.limits = {tk: existing.position_limits[tk] for tk in tickers if tk in existing.position_limits}
             self.tickers = list(self.limits)
         else:
-            self.limits = {tk: int(params.inventory_limit_notional / fair0[tk]) for tk in self.tickers}
+            self.limits = {tk: int(self.params_for(tk).inventory_limit_notional / fair0[tk]) for tk in self.tickers}
             exchange.open_account(params.name, kind="bot", position_limits=self.limits)
         self.last: dict[str, tuple] = {}
         self.stats = {"orders_placed": 0, "qty_posted": 0, "cancels": 0, "rejects": Counter()}
@@ -39,9 +42,17 @@ class MarketMakerBot:
         """Start quoting a stock added after the bot was made (limit from today's fair price)."""
         if ticker in self.limits:
             return
-        self.limits[ticker] = int(self.params.inventory_limit_notional / fair)
+        self.limits[ticker] = int(self.params_for(ticker).inventory_limit_notional / fair)
         self.x.accounts[self.name].position_limits[ticker] = self.limits[ticker]
         self.tickers.append(ticker)
+
+    def params_for(self, ticker: str) -> BotParams:
+        """The bot's parameters in `ticker`'s market (sizes scaled by BOT_SIZE_SCALE)."""
+        k = BOT_SIZE_SCALE.get(ticker, 1.0)
+        if k == 1.0:
+            return self.params
+        return replace(self.params, size_notional=self.params.size_notional * k,
+                       inventory_limit_notional=self.params.inventory_limit_notional * k)
 
     @property
     def name(self) -> str:
@@ -56,15 +67,15 @@ class MarketMakerBot:
     def desired(self, ticker: str, ref: Reference, now) -> list[Quote]:
         auction = session_times(sydney_date(now), ticker, self.schedule).auction_start
         band = self.x.band(ticker) if ticker in self.x.refs else None
-        return build_quotes(self.params, ref.price, ref.sigma, self.inventory(ticker), self.limits[ticker], ref.state,
+        return build_quotes(self.params_for(ticker), ref.price, ref.sigma, self.inventory(ticker), self.limits[ticker], ref.state,
                             now, auction, flow_signal=self.flow_signal(ticker, now),
-                            learning_weight=self.learning_weight, band=band)
+                            learning_weight=self.learning_weight, band=band, ticker=ticker)
 
     def refresh(self, ticker: str, ref: Reference, now, force: bool = False) -> bool:
         """Re-quote `ticker` if the refresh rule says so (or `force`). Returns True if it re-quoted."""
         now = to_utc(now)
         last_time, last_fair = self.last.get(ticker, (None, None))
-        if not force and not needs_refresh(now, last_time, ref.price, last_fair):
+        if not force and not needs_refresh(now, last_time, ref.price, last_fair, ticker=ticker):
             return False
         want = self.desired(ticker, ref, now)
         want_qty = {(q.side, q.price_units): q.qty for q in want}
