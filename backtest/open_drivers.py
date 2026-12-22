@@ -10,6 +10,9 @@ few stocks, a US listing. Candidates (all free, Yahoo hourly, about three years)
   adr       + US listings the live model lacks: RIO (Rio Tinto plc) and WDS (Woodside).
   all       ewa + sector + adr.
   *_w500    the same with a 500-day training window instead of 250.
+  live      all_w500 with the xyz perps standing in for four futures at prediction time, as the
+            live oracle does (backtest.xyz). Equal to all_w500 before xyz history starts, late
+            May 2026. A check of what runs, not a candidate.
   *_pool    the average of the stock's own model and one fitted on its sector's average open.
 
 Method: 3 years of daily bars; rolling ridge exactly as live (walk-forward alpha, only days
@@ -20,6 +23,7 @@ No look-ahead: a US bar counts once it has closed (16:00 New York = 08:00 Sydney
 import argparse
 import os
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -31,12 +35,14 @@ from config.universe import (
     ASX_INDEX, AUDUSD, HOURLY_PERIOD, NEW_YORK_TZ, RELATED_ADR, RIDGE_CV_SPLITS, SECTOR_FUNDS, SECTORS, UNIVERSES,
     US_EQUITY_CLOSE, US_LISTINGS,
 )
-from fairvalue.features import driver_log_return, in_aud_terms
+from fairvalue.features import driver_log_return, in_aud_terms, substituted_log_return
 from fairvalue.index import index_weights, synthetic_index_daily
 from fairvalue.model import ridge_cv_fitter
+from ingest.hyperliquid import XYZ_DRIVERS, fetch_hourly_xyz
 from ingest.yahoo import _load_or_fetch, daily_bars_from_yahoo, fetch_hourly, hourly_bars_from_yahoo
 
 FUNDS = sorted({f for v in SECTOR_FUNDS.values() for f in v} | set(RELATED_ADR.values()) | {"EWA"})
+OUT = Path(__file__).resolve().parent.parent / "reports" / "output" / "open_drivers.csv"
 SNAPS = ("07:00", "08:00", "09:59")
 WINDOWS = {"": 250, "_w500": 500}
 FEATURE_SETS = ("base", "ewa", "sector", "adr", "all")
@@ -53,20 +59,21 @@ def extra_names(stock: str, which: str) -> list[str]:
     return names
 
 
-def rolling(X, y, usable, window):
+def rolling(X, y, usable, window, X_now=None):
     fit = ridge_cv_fitter(LIVE_RIDGE_ALPHAS, RIDGE_CV_SPLITS)
+    X_now = X if X_now is None else X_now
     out, pos = np.full(len(y), np.nan), np.flatnonzero(usable)
     ok = np.isfinite(X).all(axis=1)
     for i in range(len(y)):
         k = np.searchsorted(pos, i)
         if ok[i] and k >= min(window, 250):               # 500: uses what there is, at least 250
             tr = pos[max(0, k - window):k]
-            out[i] = fit(X[tr], y[tr])(X[i:i + 1])[0]
+            out[i] = fit(X[tr], y[tr])(X_now[i:i + 1])[0]
     return out
 
 
 def one(job):
-    stock, daily, cal, hourly, sector_y = job
+    stock, daily, cal, hourly, sector_y, xyz = job
     rows = []
     for snap in SNAPS:
         f = build_stock_frame(daily, cal, hourly, snap, US_LISTINGS.get(stock))
@@ -83,6 +90,13 @@ def one(job):
             for tag, w in WINDOWS.items():
                 own = rolling(X, y, usable & np.isfinite(X).all(axis=1), w)
                 out[which + tag] = own
+                if which + tag == "all_w500":
+                    now = X.copy()
+                    for k, c in enumerate(feature_columns(f)):
+                        coin = XYZ_DRIVERS.get(c[len(FEATURE_PREFIX):])
+                        if coin in xyz:
+                            now[:, k] = substituted_log_return(hourly[c[len(FEATURE_PREFIX):]], xyz[coin], a, s)
+                    out["live"] = rolling(X, y, usable & np.isfinite(X).all(axis=1), w, now)
                 pool = rolling(X, ys, np.isfinite(ys) & np.isfinite(X).all(axis=1), w)
                 out[which + tag + "_pool"] = (own + pool) / 2
         rows.append(out)
@@ -118,14 +132,16 @@ def main() -> None:
     daily[ASX_INDEX] = synthetic_index_daily(daily[ASX_INDEX], daily, index_weights(stocks))
     frames = {t: build_stock_frame(daily[t], cal, hourly, "07:00", US_LISTINGS.get(t)) for t in stocks}
     y = pd.DataFrame({t: f["target"].where(f["usable"]) for t, f in frames.items()})
-    jobs = []
+    xyz, jobs = {c: fetch_hourly_xyz(c, offline=True) for c in XYZ_DRIVERS.values()}, []
     for t in stocks + [ASX_INDEX]:
         mates = [u for u in stocks if t == ASX_INDEX or SECTORS.get(u) == SECTORS.get(t)]
-        jobs.append((t, daily[t], cal, hourly, y[mates].mean(axis=1)))
+        jobs.append((t, daily[t], cal, hourly, y[mates].mean(axis=1), xyz))
     with ProcessPoolExecutor(args.jobs) as ex:
         p = pd.concat(ex.map(one, jobs))
     methods = ["prev_close"] + [w + t + q for w in FEATURE_SETS for t in WINDOWS for q in ("", "_pool")]
     p = p[p["scored"] & np.isfinite(p[methods]).all(axis=1)]
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    p.to_csv(OUT, index=False)                    # read by backtest.weekend
     days = np.array(sorted(p["day"].unique()))
     cut = days[len(days) // 2]
     part, name = (p[p["day"] >= cut], "HOLDOUT") if args.holdout else (p[p["day"] < cut], "dev")

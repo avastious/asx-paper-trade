@@ -73,3 +73,6 @@ which need a card for sign-up.
   2 bps (3%) on a held-out half, direction right 65.5% against 63.1% (`reports/accuracy_open.md`).
 - 2026-12-22 (B): account recovery (cookie backup and recovery code), ASX 200 contracts of about A$89,
   order size in dollars, phone positions as cards, order book colours fixed.
+- 2026-12-22 (A): the two live accuracy changes tested together: 08:00 error 74.1 -> 72.0 bps, after
+  weekends 70.8 -> 68.7 (30 days, not yet proven). Bitcoin and other weekend corrections did not help.
+- 2026-12-22 (C): old trade and chart logs are compressed about tenfold after 7 days, never deleted.

@@ -78,6 +78,7 @@ from engine.exchange import Exchange
 from engine.chartfeed import CANDLE_INTERVALS, ChartRecorder, DemoFlow, candles, trades_json
 from engine.feed import feed_health, ticker_feed_status
 from engine.funding import funding_rate
+from engine.logs import start_compressor
 from engine.markets import LastClose, VolumeTracker, cached_previous_close, markets_view
 from engine.perps import ISO_SEP, PerpExchange
 from engine.reference import daytime_sigma, reference_from_record
@@ -608,6 +609,7 @@ def main() -> None:
     server = start_http_server(svc, port=args.port)
     print(f"paper market on http://{MARKET_HTTP_HOST}:{args.port}/health  (oracle: {args.oracle}); Ctrl+C to stop")
     print(f"live chart:     http://{MARKET_HTTP_HOST}:{args.port}/chart")
+    start_compressor([args.store / "chart", args.store / "trades", args.store / "perps" / "trades"], svc.clock)
     last_save = _time.monotonic()
     try:
         while True:

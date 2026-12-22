@@ -73,13 +73,12 @@ password steps themselves.
 
 ## Known issues
 
-- Trade and chart logs grow about 20 to 40 MB a day with no pruning. Pruning deletes data, so
-  it needs the user's OK.
+- Trade and chart logs are compressed after 7 days (about 4 MB a day kept); none are deleted.
 - `ASX_DATA_DIR` moves only live and market state; the Yahoo cache stays in `<repo>/data`.
 
 ## Next steps
 
 1. User: grant the `workflow` permission; push `linux-ci`, fix what Linux shows, merge it.
 2. User: decide on the host and sign up. Then deploy; stop the PC auto-start if its state moves.
-3. Accuracy after weekends (the open model's gain is unproven there: `reports/accuracy_open.md`).
-   Log retention (needs the user's OK to delete old logs).
+3. Re-run `backtest.open_drivers` and `backtest.weekend` as xyz history grows (30 days after a break
+   so far). Weekend ideas tried and dropped: `reports/accuracy_open.md`.
