@@ -83,8 +83,8 @@ def test_public_mode_blocks_backend_and_strips_cash(upstream, tmp_path):
         for p in ("/chart/tickers", "/trade", "/", "/markets", "/api/markets"):       # the site's pages
             assert _req(base + p)[0] == 200
         assert _req(base + "/orders", {"account": "a"})[0] == 404                     # spot is not public
-        code, _, body = _req(base + "/perp/accounts", {"id": "a", "cash": 1e12}, {"X-Account-Key": KEY})
-        assert code == 200 and json.loads(body)["body"] == {"id": "a"}
+        code, _, body = _req(base + "/perp/accounts", {"id": "acc", "cash": 1e12}, {"X-Account-Key": KEY})
+        assert code == 200 and json.loads(body)["body"] == {"id": "acc"}
         assert _req(base + "/perp/orders", b"x" * (MAX_BODY_BYTES + 1))[0] == 413
         assert not any(p.startswith("/chart/series") for _, p, _ in seen)
     finally:
@@ -95,11 +95,11 @@ def test_an_account_needs_its_own_key(upstream, tmp_path):
     port, seen = upstream
     env = {"ASX_PUBLIC_MODE": "1", "ASX_DATA_DIR": str(tmp_path)}
     srv, base = _gw(env, port)
-    order = {"account": "a", "ticker": "BHP.AX", "side": "buy", "qty": 1}
+    order = {"account": "acc", "ticker": "BHP.AX", "side": "buy", "qty": 1}
     try:
-        assert _req(base + "/perp/accounts", {"id": "a"})[0] == 400                   # no key
-        assert _req(base + "/perp/accounts", {"id": "a"}, {"X-Account-Key": "short"})[0] == 400
-        assert _req(base + "/perp/accounts", {"id": "a"}, {"X-Account-Key": KEY})[0] == 200
+        assert _req(base + "/perp/accounts", {"id": "acc"})[0] == 400                   # no key
+        assert _req(base + "/perp/accounts", {"id": "acc"}, {"X-Account-Key": "short"})[0] == 400
+        assert _req(base + "/perp/accounts", {"id": "acc"}, {"X-Account-Key": KEY})[0] == 200
     finally:
         srv.shutdown()
     srv, base = _gw(env, port)                                                        # keys survive a restart
@@ -109,15 +109,44 @@ def test_an_account_needs_its_own_key(upstream, tmp_path):
             assert _req(base + path, order)[0] == 403
             assert _req(base + path, order, {"X-Account-Key": OTHER})[0] == 403
         assert _req(base + "/perp/orders", {**order, "account": "nobody"}, {"X-Account-Key": KEY})[0] == 403
-        assert _req(base + "/perp/account?id=a", headers={"X-Account-Key": OTHER})[0] == 403
+        assert _req(base + "/perp/account?id=acc", headers={"X-Account-Key": OTHER})[0] == 403
         assert _req(base + "/perp/account?id=nobody", headers={"X-Account-Key": KEY})[0] == 404
-        assert _req(base + "/perp/account?id=a&id=b", headers={"X-Account-Key": KEY})[0] == 400
+        assert _req(base + "/perp/account?id=acc&id=b", headers={"X-Account-Key": KEY})[0] == 400
         assert len(seen) == n                                                         # none reached the market
         assert _req(base + "/perp/orders", order, {"X-Account-Key": KEY})[0] == 200
-        assert _req(base + "/perp/account?id=a", headers={"X-Account-Key": KEY})[0] == 200
+        assert _req(base + "/perp/account?id=acc", headers={"X-Account-Key": KEY})[0] == 200
         assert KEY not in (tmp_path / "market" / "account_keys.json").read_text()     # only its hash is stored
     finally:
         srv.shutdown()
+
+
+def test_a_browser_that_forgot_its_account_gets_it_back_from_the_cookie(upstream, tmp_path):
+    port, _ = upstream
+    env = {"ASX_PUBLIC_MODE": "1", "ASX_DATA_DIR": str(tmp_path)}
+    srv, base = _gw(env, port)
+    try:
+        _, h, _ = _req(base + "/perp/accounts", {"id": "acc"}, {"X-Account-Key": KEY})
+        sc = h["Set-Cookie"]
+        assert "HttpOnly" in sc and "SameSite=Strict" in sc and "Secure" not in sc      # plain http here
+        cookie = {"Cookie": "other=1; " + sc.split(";")[0]}
+        code, h, body = _req(base + "/account/restore", headers=cookie)
+        assert code == 200 and json.loads(body) == {"id": "acc", "key": KEY} and h["Cache-Control"] == "no-store"
+        for bad in ({}, {"Cookie": f"asx_account=acc.{OTHER}"}, {"Cookie": "asx_account=acc"}, {"Cookie": "asx_account"}):
+            assert _req(base + "/account/restore", headers=bad)[0] == 404
+        # the recovery code on another device: viewing the account with its key backs it up there too
+        _, h, _ = _req(base + "/perp/account?id=acc", headers={"X-Account-Key": KEY})
+        assert h["Set-Cookie"].startswith(f"asx_account=acc.{KEY};")
+        _, h, _ = _req(base + "/perp/account?id=acc", headers={"X-Account-Key": KEY, **cookie})
+        assert h["Set-Cookie"] is None                                                   # already backed up
+        assert _req(base + "/perp/account?id=acc", headers={"X-Account-Key": OTHER})[1]["Set-Cookie"] is None
+        assert _req(base + "/perp/account?id=acc", headers=cookie)[0] == 403             # the cookie alone never trades
+        for bad_id in ("a;b", "x" * 41, "a.b", 5):
+            assert _req(base + "/perp/accounts", {"id": bad_id}, {"X-Account-Key": KEY})[0] == 400
+        assert _req(base + "/perp/accounts", {"id": "acc2"}, {"X-Account-Key": "k" * 40 + ";"})[0] == 400
+    finally:
+        srv.shutdown()
+    gw = Gateway(load({**env, "ASX_PUBLIC_BASE_URL": "https://asx.example.org"}))
+    assert "Secure" in gw.set_cookie("GET", "/perp/account?id=acc", b"", 200, KEY, None)["Set-Cookie"]
 
 
 def test_feeds_hide_other_accounts_and_health_hides_paths(tmp_path):

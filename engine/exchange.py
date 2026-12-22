@@ -38,6 +38,7 @@ from pathlib import Path
 import pandas as pd
 
 from config.market import LEARNING_HALFLIFE_MINUTES, PRICE_BAND_MIN_BPS, PRICE_BAND_SIGMAS
+from engine.contracts import cash_units, divisor, notional
 from engine.ticks import _units_on_tick, from_units, to_units
 from ingest.durable import read_json, write_json
 from session.state import SYDNEY, to_utc
@@ -99,10 +100,15 @@ class Trade:
     aggressor: str                # side of the incoming order
     ts: pd.Timestamp
 
+    @property
+    def value(self) -> float:
+        """Dollar value (engine/contracts.py)."""
+        return notional(self.ticker, self.price, self.qty)
+
     def to_dict(self) -> dict:
         return {"id": self.id, "ticker": self.ticker, "price": self.price, "qty": self.qty, "buyer": self.buyer,
                 "seller": self.seller, "buy_order": self.buy_order, "sell_order": self.sell_order,
-                "aggressor": self.aggressor, "ts": self.ts.isoformat()}
+                "aggressor": self.aggressor, "ts": self.ts.isoformat(), "value": round(self.value, 3)}
 
 
 @dataclass
@@ -434,8 +440,9 @@ class Exchange:
 
     def _settle(self, buyer: str, seller: str, ticker: str, units: int, qty: int, taker: str | None = None) -> None:
         b, s = self.accounts[buyer], self.accounts[seller]
-        b.cash_units -= units * qty
-        s.cash_units += units * qty
+        cash = cash_units(ticker, units, qty)
+        b.cash_units -= cash
+        s.cash_units += cash
         b.positions[ticker] = b.positions.get(ticker, 0) + qty
         s.positions[ticker] = s.positions.get(ticker, 0) - qty
 
@@ -476,7 +483,7 @@ class Exchange:
 
     def _record_trade(self, tr: Trade) -> None:
         self._trades.append(tr)
-        signed = (tr.price * tr.qty) * ((self.accounts[tr.buyer].kind in USER_FLOW_KINDS)
+        signed = tr.value * ((self.accounts[tr.buyer].kind in USER_FLOW_KINDS)
                                         - (self.accounts[tr.seller].kind in USER_FLOW_KINDS))
         if signed:
             self._flow[tr.ticker] = (self.user_flow(tr.ticker, tr.ts) + signed, tr.ts)
@@ -491,6 +498,7 @@ class Exchange:
     def state_dict(self) -> dict:
         return {
             "tickers": self.tickers, "band_sigmas": self.band_sigmas, "band_min_bps": self.band_min_bps,
+            "contract_divisors": {tk: divisor(tk) for tk in self.tickers if divisor(tk) != 1},
             "next_order_id": self.next_order_id, "next_trade_id": self.next_trade_id,
             "accounts": [{"id": a.id, "kind": a.kind, "cash_units": a.cash_units, "positions": a.positions,
                           "position_limits": a.position_limits} for a in self.accounts.values()],
@@ -519,10 +527,23 @@ class Exchange:
             self.accounts[a["id"]] = Account(a["id"], a["kind"], a["cash_units"], dict(a["positions"]),
                                              dict(a["position_limits"]))
             self.open_by_account[a["id"]] = {}
+        # contract size changed since the save: same dollar positions in the new contracts
+        was, scale = d.get("contract_divisors", {}), {}
+        for tk in d["tickers"]:
+            k, rest = divmod(divisor(tk), was.get(tk, 1))
+            if rest:
+                raise ValueError(f"{tk}: cannot rescale contracts from divisor {was.get(tk, 1)} to {divisor(tk)}")
+            if k != 1:
+                scale[tk] = k
+        for acct in self.accounts.values():
+            for held in (acct.positions, acct.position_limits):
+                for tk in held.keys() & scale.keys():
+                    held[tk] *= scale[tk]
         for tk, r in d["refs"].items():
             self.refs[tk] = {**r, "as_of": to_utc(pd.Timestamp(r["as_of"]))}
         for od in d["open_orders"]:   # in id order, so time priority is kept
             o = Order.from_dict(od)
+            o.qty, o.remaining = o.qty * scale.get(o.ticker, 1), o.remaining * scale.get(o.ticker, 1)
             self.books[o.ticker].add(o)
             self.open_orders[o.id] = o
             self.open_by_account[o.account].setdefault(o.ticker, set()).add(o.id)

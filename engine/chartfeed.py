@@ -23,6 +23,7 @@ from config.market import (
     DEMO_LIMIT_OFFSET_BPS, DEMO_LIMIT_PROB, DEMO_LIMIT_TTL_SECONDS, DEMO_PERP_SHARE, DEMO_RATE_PER_MIN, SIM_ORDER_NOTIONAL_MEDIAN,
     SIM_ORDER_NOTIONAL_SIGMA,
 )
+from engine.contracts import divisor
 from engine.ticks import from_units, round_down, round_up
 
 SAMPLE_SECONDS = 5
@@ -107,7 +108,7 @@ def trades_json(x, ticker: str, since_id: int = 0, limit: int = 500, kind: str =
         if tr.id <= since_id:
             continue
         demo = DEMO_SPOT in (tr.buyer, tr.seller) or DEMO_PERP in (tr.buyer, tr.seller)
-        out.append({"id": tr.id, "t": round(tr.ts.timestamp(), 3), "price": tr.price, "qty": tr.qty,
+        out.append({"id": tr.id, "t": round(tr.ts.timestamp(), 3), "price": tr.price, "qty": tr.qty, "value": tr.value,
                     "side": tr.aggressor, "kind": kind, "demo": demo})
     return out
 
@@ -147,7 +148,7 @@ class DemoFlow:
             rate = DEMO_RATE_PER_MIN.get(ref.state.value, 0.5) * self.rate_scale * dt / 60
             for _ in range(self.rng.poisson(rate)):
                 notional = SIM_ORDER_NOTIONAL_MEDIAN * math.exp(self.rng.normal(0, SIM_ORDER_NOTIONAL_SIGMA))
-                qty = max(1, int(notional / ref.price))
+                qty = max(1, int(notional * divisor(tk) / ref.price))
                 limit = self.rng.random() < DEMO_LIMIT_PROB
                 if tk in svc.exchange.books and self.rng.random() >= DEMO_PERP_SHARE:
                     x, acct = svc.exchange, DEMO_SPOT
@@ -195,7 +196,7 @@ def candles(samples: list[dict], trades: list[dict], interval: int, field: str =
     for tr in sorted(trades, key=lambda r: r["t"]):
         t0 = int(tr["t"] // interval * interval)
         c = out.setdefault(t0, {"time": t0, "volume": 0.0, "fair": None, "px": []})
-        c["volume"] += tr["qty"] * tr["price"]
+        c["volume"] += tr.get("value", tr["qty"] * tr["price"])
         c["px"].append(tr["price"])
     res, prev = [], None
     for t0 in sorted(out):

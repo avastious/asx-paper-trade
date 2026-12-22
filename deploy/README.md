@@ -57,6 +57,7 @@ SHA-256 in `data/market/account_keys.json`): `GET /perp/account`, `/perp/positio
 minute, 16 KB bodies). `POST /perp/accounts` opens an account and records its key (any
 `cash` field is dropped; 10 a client address an hour, 5,000 accounts in total). Accounts
 without a recorded key, such as ones made locally, cannot be used through the public site.
+The gateway also backs the account up in an HttpOnly cookie, returned by `GET /account/restore`.
 Serve the site over HTTPS, or keys travel in the clear.
 
 Blocked (`ASX_PUBLIC_BLOCK`, default): the back-end view (`/chart`, `/chart/series`,

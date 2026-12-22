@@ -75,12 +75,10 @@ password steps themselves.
 
 - Trade and chart logs grow about 20 to 40 MB a day with no pruning. Pruning deletes data, so
   it needs the user's OK.
-- XJO-PERP trades in whole contracts of about A$8,900, coarse for small accounts.
 - `ASX_DATA_DIR` moves only live and market state; the Yahoo cache stays in `<repo>/data`.
 
 ## Next steps
 
 1. User: grant the `workflow` permission; push `linux-ci`, fix what Linux shows, merge it.
 2. User: decide on the host and sign up. Then deploy; stop the PC auto-start if its state moves.
-3. A way to get a paper account back when a browser loses its storage (the id and key live
-   only there). Smaller XJO contracts; log retention (needs the user's OK to delete old logs).
+3. Accuracy at the open. Log retention (needs the user's OK to delete old logs).

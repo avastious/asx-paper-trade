@@ -81,6 +81,8 @@ Do not start a phase beyond the plan in `reports/goal_plan.md` until the user as
 1. **Site.** `/` (`/markets`) lists the markets from `/api/markets` (`engine/markets.py`); `/trade?ticker=` is the trade page; `/chart` is back-end only. The ASX 200 (`^AXJO`) is a perp-only market, XJO-PERP (`PERP_ONLY_TICKERS`). Notes: `reports/product_notes.md`.
 2. **Cloud.** Settings come from environment variables (`config/runtime.py`); with none set, local behaviour is unchanged. `engine/gateway.py` is the only public port. In public mode each account needs its own browser-made key and other traders' ids are hidden. Guides in `deploy/`, host comparison in `reports/cloud_hosting.md`. No host is signed up; that waits for the user.
 3. **Accuracy.** Overnight and at weekends the returns of ES=F, HG=F, GC=F and CL=F come from Hyperliquid's 24/7 xyz perps (`XYZ_OVERNIGHT_DRIVERS`, `config/live.py`), falling back to Yahoo when a perp is over 90 minutes old. The ASX 200's open target is rebuilt from its members (`fairvalue/index.py`), because Yahoo's index open is the previous close. Backtest: `uv run python -m backtest.xyz --universe top50`; numbers in `reports/accuracy_xyz.md`. Re-run it as xyz history builds up (from 28 May 2026).
+4. **Contract sizes.** `CONTRACT_DIVISORS` (`config/market.py`, maths in `engine/contracts.py`): one XJO contract is A$0.01 a point (about A$89). Use `Trade.value` or `notional()`, never price x qty. A changed divisor rescales saved state once on load; older code must not load that state.
+5. **Account recovery.** Cookie backup in the gateway plus a recovery code on the trade page (`reports/product_notes.md`).
 
 ## Hard rules
 

@@ -26,6 +26,7 @@ from pathlib import Path
 import pandas as pd
 
 from config.market import MARKET_DISPLAY
+from engine.contracts import divisor
 from config.universe_asx200 import ASX200
 from engine.ticks import tick_size
 from ingest.durable import Unreadable, read_json, write_json
@@ -40,9 +41,10 @@ def display(ticker: str) -> dict:
     """Code, name, kind and unit shown for a market."""
     d = MARKET_DISPLAY.get(ticker)
     if d is not None:
-        return dict(d)
+        return {**d, "contract_divisor": divisor(ticker)}
     code = ticker.split(".")[0]
-    return {"code": code, "name": NAMES.get(ticker, code), "kind": "stock", "unit": "shares", "unit_note": None}
+    return {"code": code, "name": NAMES.get(ticker, code), "kind": "stock", "unit": "shares", "unit_note": None,
+            "contract_divisor": divisor(ticker)}
 
 
 # --- 24h volume ---------------------------------------------------------------------------
@@ -72,7 +74,7 @@ class VolumeTracker:
             q.append([m, value])
 
     def on_trade(self, tr, exchange=None) -> None:
-        self.add(tr.ticker, tr.ts, tr.price * tr.qty)
+        self.add(tr.ticker, tr.ts, tr.value)
 
     def total(self, ticker: str, now) -> float:
         q = self.buckets.get(ticker)
@@ -101,7 +103,8 @@ class VolumeTracker:
                     except (ValueError, KeyError, TypeError):
                         continue              # a half-written last line
                     if since < ts <= now:
-                        self.add(d["ticker"], ts, float(d["price"]) * float(d["qty"]))
+                        # rows from before "value" was logged: one contract was one share or point
+                        self.add(d["ticker"], ts, float(d.get("value", float(d["price"]) * float(d["qty"]))))
                         n += 1
         return n
 

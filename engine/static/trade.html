@@ -46,6 +46,8 @@ button{cursor:pointer}
 .nav a{display:flex;align-items:center;color:var(--muted);text-decoration:none;font-weight:500;padding:0 10px;border-bottom:2px solid transparent;margin-bottom:-1px}
 .nav a:hover{color:var(--text)} .nav a[aria-current=page]{color:var(--text);border-bottom-color:var(--accent)}
 .top-right{margin-left:auto;display:flex;align-items:center;gap:16px;color:var(--muted);font-size:12px}
+.acct-btn{display:flex;gap:14px;background:none;border:1px solid transparent;border-radius:var(--r-ctl);padding:5px 9px;color:var(--muted)}
+.acct-btn:hover{background:var(--raise);border-color:var(--line)} .acct-btn b{color:var(--text)}
 .conn{display:flex;align-items:center;gap:7px}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--long);box-shadow:0 0 0 3px var(--long-wash)}
 .conn.bad .dot{background:var(--short);box-shadow:0 0 0 3px var(--short-wash)}
@@ -100,10 +102,10 @@ button{cursor:pointer}
 .asks{justify-content:flex-end}
 .row{position:relative;display:grid;grid-template-columns:1fr 1fr 1fr;padding:1.5px 12px;font-size:12px;cursor:pointer}
 .row span{position:relative;z-index:1}
-.row span:not(:first-child){text-align:right}
+.row span:not(:first-of-type){text-align:right}
 .row .bar{position:absolute;top:1px;bottom:1px;right:0;z-index:0;border-radius:2px 0 0 2px}
 .asks .bar{background:var(--short-wash)} .bids .bar{background:var(--long-wash)}
-.asks .row span:first-child{color:var(--short)} .bids .row span:first-child{color:var(--long)}
+.asks .row span:first-of-type{color:var(--short)} .bids .row span:first-of-type{color:var(--long)}
 .row:hover{background:var(--raise)}
 .spread{display:flex;justify-content:space-between;padding:5px 12px;font-size:12px;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);color:var(--muted)}
 .spread b{color:var(--text);font-weight:600}
@@ -144,6 +146,16 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .side h3{margin:0;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .note{font-size:11.5px;color:var(--faint);line-height:1.5}
 .note a{color:var(--muted)}
+
+.save-card{background:var(--accent-wash);border-radius:var(--r-ctl);padding:10px 12px;font-size:12px;display:flex;align-items:center;gap:10px;justify-content:space-between}
+.btn{background:var(--raise);border:1px solid var(--line);border-radius:var(--r-ctl);padding:8px 12px;font-weight:600;flex:none}
+.btn:hover{border-color:var(--muted)} .btn.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+dialog{width:440px;max-width:calc(100vw - 24px);background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:var(--r-panel);padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog form{display:flex;flex-direction:column;gap:12px}
+dialog h2{margin:0;font-size:16px} dialog h3{margin:4px 0 0;font-size:13px} dialog p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.5}
+.code{font:12px/1.5 ui-monospace,Consolas,monospace;background:var(--raise);border:1px solid var(--line);border-radius:var(--r-ctl);padding:9px 10px;word-break:break-all;user-select:all}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
 
 /* bottom tables */
 .tbl-wrap{flex:1;min-height:0;overflow:auto}
@@ -186,7 +198,8 @@ details.more[open]{display:flex;flex-direction:column;gap:10px}
   .app{display:flex;flex-direction:column;height:auto;padding:0 0 12px;gap:6px}
   .app>*{border-radius:0}
   .topbar{margin:0;padding:0 12px;gap:12px;height:48px}
-  .brand .word,.top-right .acct-id{display:none}
+  .brand .word,.top-right .acct-id,.eq-word{display:none}
+  .top-right{gap:8px}
   .nav a{padding:0 8px}
   .ticker{flex-wrap:wrap;gap:8px 18px;padding:8px 12px 10px;overflow:visible;white-space:normal}
   .coin-btn{padding-left:0}
@@ -194,8 +207,20 @@ details.more[open]{display:flex;flex-direction:column;gap:10px}
   .sess{max-width:none;flex-basis:100%}
   .chartbox{height:340px;flex:none}
   .side{order:4;overflow:visible}
-  .book{order:5;height:380px;flex:none}
-  .bottom{order:6;min-height:220px}
+  .bottom{order:5}
+  .book{order:6;height:380px;flex:none}
+  .sess>span:last-child{font-size:12px}
+  .submit{padding:13px 0}
+  /* positions as cards, so nothing (least of all Close) is off the side of the screen */
+  #posPane thead{display:none}
+  #posPane table,#posPane tbody{display:block}
+  #posPane tr{display:grid;grid-template-columns:repeat(3,1fr);gap:9px 12px;padding:12px;border-bottom:1px solid var(--line-soft)}
+  #posPane td{display:flex;flex-direction:column;border:0;padding:0;text-align:left}
+  #posPane td[data-l]::before{content:attr(data-l);font-size:11px;color:var(--faint)}
+  #posPane td:first-child{grid-column:1/3;flex-direction:row;gap:8px;align-items:center;font-size:14px;font-weight:600}
+  #posPane td.act{grid-column:3;grid-row:1;align-items:flex-end}
+  #posPane td.act button{padding:7px 16px;font-size:12.5px}
+  #posPane td.empty{grid-column:1/-1;display:block;text-align:center;padding:22px 0;font-size:12px;font-weight:400}
   .tbl-wrap{overflow-x:auto}
   .ohlc .v,.ohlc span:nth-child(n+6){display:none}
 }
@@ -213,8 +238,8 @@ details.more[open]{display:flex;flex-direction:column;gap:10px}
       <a href="/trade" aria-current="page">Trade</a>
     </nav>
     <div class="top-right">
-      <span class="acct-id">Account <b id="acctId" style="color:var(--text)">…</b></span>
-      <span>Equity <b id="acctEq" style="color:var(--text)">…</b></span>
+      <button class="acct-btn" id="acctBtn" type="button" aria-haspopup="dialog" title="Your account">
+        <span class="acct-id">Account <b id="acctId">…</b></span><span><span class="eq-word">Equity </span><b id="acctEq">…</b></span></button>
       <span class="conn" id="conn"><span class="dot"></span><span id="connTxt">Connecting</span></span>
     </div>
   </header>
@@ -278,7 +303,7 @@ details.more[open]{display:flex;flex-direction:column;gap:10px}
     </div>
     <div class="fld">
       <label for="qty"><span>Size</span><span id="notional" class="faint"></span></label>
-      <div class="inp"><input id="qty" inputmode="numeric" autocomplete="off" placeholder="0"><span id="unitTxt">shares</span></div>
+      <div class="inp"><input id="qty" inputmode="decimal" autocomplete="off" placeholder="0"><button id="unitBtn" type="button" title="Switch between dollars and size">A$</button></div>
       <div class="pcts"><button data-pct="25">25%</button><button data-pct="50">50%</button><button data-pct="75">75%</button><button data-pct="100">Max</button></div>
     </div>
     <div class="fld">
@@ -301,6 +326,7 @@ details.more[open]{display:flex;flex-direction:column;gap:10px}
       <span>Fee</span><span id="ordFee">–</span>
     </div>
     <div class="hr"></div>
+    <div class="save-card" id="saveCard" hidden><span>Save your account so you can always get back in.</span><button class="btn" type="button" id="saveBtn">Save</button></div>
     <h3>Account</h3>
     <div class="kv">
       <span>Equity</span><span id="aEq">–</span>
@@ -338,6 +364,19 @@ details.more[open]{display:flex;flex-direction:column;gap:10px}
   <p class="note">The perp's price (mark) stays close to the fair price: market-making bots quote around it, and hourly funding pulls the two together. <a href="/chart">Back-end view</a></p>
 </div>
 
+<dialog id="acctDlg" aria-labelledby="acctTitle">
+  <form method="dialog">
+    <h2 id="acctTitle">Your account</h2>
+    <p id="acctNote">There's no password or email. This recovery code is the only way back into your account from another browser or device, so keep a copy. Anyone with the code can trade the account.</p>
+    <div class="code" id="recCode" aria-label="Recovery code"></div>
+    <div class="btns"><button class="btn main" type="button" id="copyCode">Copy code</button><button class="btn" type="button" id="fileCode">Download as a file</button></div>
+    <h3><label for="recIn">Open another account</label></h3>
+    <div class="inp"><input id="recIn" placeholder="Paste its recovery code" autocomplete="off" spellcheck="false"></div>
+    <div class="msg" id="recMsg" role="status"></div>
+    <div class="btns"><button class="btn" type="button" id="recGo">Open account</button><button class="btn" value="close">Done</button></div>
+  </form>
+</dialog>
+
 <div class="picker" id="picker" hidden role="dialog" aria-label="Choose a market">
   <input id="pickQ" placeholder="Search code or name" autocomplete="off">
   <ul id="pickList" role="listbox"></ul>
@@ -363,13 +402,15 @@ const SOURCE_WORDS = {model: "Overnight model: last ASX close moved with oversea
 let mkts = {}, mktOrder = [];      // /api/markets rows by ticker, in page order (ASX 200 first)
 let ticker = new URLSearchParams(location.search).get("ticker") || localStorage.getItem("trade.ticker") || "^AXJO";
 let interval = +(localStorage.getItem("trade.interval") || 60);
+let sizeIn = localStorage.getItem("trade.sizeIn") || "aud";      // size typed in dollars ("aud") or shares/contracts ("qty")
 let side = "buy", otype = "market", mode = "cross";
 let acct = localStorage.getItem("trade.account");
-let acctKey = localStorage.getItem("trade.key") || Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+let acctKey = localStorage.getItem("trade.key");
 let tickers = [], refs = {}, lastBook = null, lastMark = null, summary = null;
 let lastCandleTime = 0, candleKey = "";
 
 const code = tk => mkts[tk]?.code || (tk === "^AXJO" ? "XJO" : tk.replace(/\.AX$/, ""));
+const contractValue = (tk, p) => p / (mkts[tk]?.contract_divisor || 1);   // dollars per share or contract
 const unitOf = tk => mkts[tk]?.unit || "shares";
 const dp = p => p == null ? 2 : (p >= 1000 ? 1 : p < 0.1 ? 4 : p < 2 ? 3 : 2);   // the index (0.1-point steps) is the only market over 1,000
 const fmtPct = v => v == null || !isFinite(v) ? "–" : Math.abs(v) < 0.005 ? "0.00%" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(2) + "%";
@@ -377,14 +418,14 @@ const fmtVol = v => { if (!v) return "–"; const u = [[1e9, "B"], [1e6, "M"], [
   return "$" + (u ? (v / u[0]).toFixed(v / u[0] >= 100 ? 0 : 1) + u[1] : v.toFixed(0)); };
 const dayName = iso => iso ? new Date(iso + "T12:00:00Z").toLocaleDateString("en-AU", {weekday: "short", timeZone: "UTC"}) : "";
 const fmtPx = (v, p) => v == null || !isFinite(v) ? "–" : v.toLocaleString("en-AU", {minimumFractionDigits: dp(p ?? v), maximumFractionDigits: dp(p ?? v)});
-const fmtAud = v => v == null || !isFinite(v) ? "–" : "$" + v.toLocaleString("en-AU", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const fmtAud = v => v == null || !isFinite(v) ? "–" : (v <= -0.005 ? "−$" : "$") + Math.abs(v).toLocaleString("en-AU", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const fmtInt = v => v == null ? "–" : Math.round(v).toLocaleString("en-AU");
 const fmtTime = (t, sec) => new Date(t * 1000).toLocaleTimeString("en-AU", {timeZone: SYD, hour12: false, hour: "2-digit", minute: "2-digit", second: sec ? "2-digit" : undefined});
 const signCls = v => v > 0 ? "up" : v < 0 ? "down" : "";
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 async function api(path, body) {
-  const headers = {"X-Account-Key": acctKey, "X-Account-Id": acct || ""};   // the key proves this browser owns the account
+  const headers = {"X-Account-Key": acctKey || "", "X-Account-Id": acct || ""};   // the key proves this browser owns the account
   if (body) headers["Content-Type"] = "application/json";
   const r = await fetch(path, body ? {method: "POST", headers, body: JSON.stringify(body)} : {cache: "no-store", headers});
   let data = null; try { data = await r.json(); } catch (e) {}
@@ -394,16 +435,68 @@ async function api(path, body) {
 /* ---------- account ---------- */
 const randHex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
 const newAccountId = () => "trader-" + randHex(4);
-async function ensureAccount(tries = 3) {
-  localStorage.setItem("trade.key", acctKey);
-  if (!acct) acct = newAccountId();
-  const r = await api("/perp/account?id=" + encodeURIComponent(acct));
-  if (r.status === 404) {
-    const c = await api("/perp/accounts", {id: acct});
-    if (c.status !== 200 && tries > 0) { acct = newAccountId(); return ensureAccount(tries - 1); }
-  } else if (r.status === 403 && tries > 0) { acct = newAccountId(); return ensureAccount(tries - 1); }
-  localStorage.setItem("trade.account", acct);
-  $("#acctId").textContent = acct;
+// Accounts this browser has used, newest first. An account is never dropped without being kept here.
+const known = () => { try { return JSON.parse(localStorage.getItem("trade.known")) || []; } catch (e) { return []; } };
+function useAccount(id, key) {
+  const old = localStorage.getItem("trade.account"), oldKey = localStorage.getItem("trade.key");
+  if (old && (old !== id || oldKey !== key))
+    localStorage.setItem("trade.known", JSON.stringify([{id: old, key: oldKey}, ...known().filter(a => a.id !== old)].slice(0, 20)));
+  acct = id; acctKey = key;
+  localStorage.setItem("trade.account", id); localStorage.setItem("trade.key", key);
+  $("#acctId").textContent = id;
+}
+const lookUp = async (id, key) => (await fetch("/perp/account?id=" + encodeURIComponent(id), {cache: "no-store", headers: {"X-Account-Key": key || "", "X-Account-Id": id}})).status;
+
+// Open this browser's account: the one it remembers, else the cookie backup, else a new one.
+// Only a definite "unknown account" or "wrong key" moves on; a server that is restarting is waited for.
+async function ensureAccount() {
+  for (;;) {
+    try {
+      const saved = [];
+      if (acct) saved.push({id: acct, key: acctKey || randHex(32)});
+      const c = await api("/account/restore");
+      if (c.status === 200) saved.push(c.data);
+      let busy = c.status >= 500;
+      for (const a of saved) {
+        const st = await lookUp(a.id, a.key);
+        if (st === 200) return useAccount(a.id, a.key);
+        if (st !== 404 && st !== 403) busy = true;
+      }
+      if (!busy) {
+        const id = newAccountId(), key = randHex(32);
+        const keep = [acct, acctKey]; acct = id; acctKey = key;
+        const r = await api("/perp/accounts", {id});
+        [acct, acctKey] = keep;
+        if (r.status === 200) return useAccount(id, key);
+        if (r.status === 429 || r.status === 503) showMsg(r.data?.error || "Could not open an account; trying again.");
+      }
+    } catch (e) { /* offline: try again */ }
+    await new Promise(ok => setTimeout(ok, 3000));
+  }
+}
+
+/* recovery code: "<account>.<key>" */
+const recoveryCode = () => `${acct}.${acctKey}`;
+const markSaved = () => { localStorage.setItem("trade.saved", acct); $("#saveCard").hidden = true; };
+const recSay = (t, ok) => { const m = $("#recMsg"); m.textContent = t; m.className = "msg " + (ok ? "ok" : "err"); };
+function openAccountDialog() { $("#recCode").textContent = recoveryCode(); $("#recIn").value = ""; recSay("", true); $("#acctDlg").showModal(); }
+async function copyCode() {
+  try { await navigator.clipboard.writeText(recoveryCode()); markSaved(); recSay("Copied. Keep it somewhere safe.", true); }
+  catch (e) { getSelection().selectAllChildren($("#recCode")); recSay("Couldn't copy. The code is selected: copy it by hand."); }
+}
+function downloadCode() {
+  const text = `ASX 24/7 paper account ${acct}\n\nRecovery code (keep it private):\n${recoveryCode()}\n\nTo open it: ${location.origin}/trade, press the account at the top right, paste the code.\n`;
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([text], {type: "text/plain"})); a.download = `asx-24-7-${acct}.txt`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); markSaved(); recSay("Saved to your downloads.", true);
+}
+async function openRecovered() {
+  const m = $("#recIn").value.trim().match(/^([A-Za-z0-9_-]{3,40})\.([A-Za-z0-9_-]{32,128})$/);
+  if (!m) return recSay("That isn't a recovery code. It looks like trader-1a2b3c4d.…");
+  if (m[1] === acct) return recSay("That's the account you're using now.", true);
+  let st = 0; try { st = await lookUp(m[1], m[2]); } catch (e) {}
+  if (st !== 200) return recSay(st === 404 || st === 403 ? "No account opens with that code. Check that you pasted all of it." : "The site isn't answering. Try again in a minute.");
+  useAccount(m[1], m[2]); markSaved(); $("#recCode").textContent = recoveryCode(); $("#recIn").value = "";
+  recSay(`Opened ${acct}.`, true); refreshAccount(); renderFills();
 }
 
 /* ---------- chart ---------- */
@@ -418,7 +511,7 @@ const chart = LC.createChart($("#chartEl"), {
   rightPriceScale: {borderVisible: false, scaleMargins: {top: 0.1, bottom: 0.2}},
   timeScale: {borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 4,
               tickMarkFormatter: t => fmtTime(t)},
-  localization: {timeFormatter: t => new Date(t * 1000).toLocaleString("en-AU", {timeZone: SYD, hour12: false, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) + " Sydney"},
+  localization: {priceFormatter: p => fmtPx(p), timeFormatter: t => new Date(t * 1000).toLocaleString("en-AU", {timeZone: SYD, hour12: false, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) + " Sydney"},
 });
 const candleS = chart.addSeries(LC.CandlestickSeries, {upColor: C.long, downColor: C.short, borderVisible: false, wickUpColor: C.long, wickDownColor: C.short,
   priceLineStyle: LC.LineStyle.Dashed, priceLineWidth: 1});
@@ -475,7 +568,7 @@ function renderHeader(rec) {
   const r = refs[ticker], mk = mkts[ticker];
   $("#coinName").textContent = code(ticker);
   $("#coinIco").textContent = code(ticker).slice(0, 3);
-  $("#unitTxt").textContent = unitOf(ticker);
+  $("#unitBtn").textContent = sizeIn === "aud" ? "A$ ⇄" : unitOf(ticker) + " ⇄";
   if (mk) {
     $("#chg").textContent = fmtPct(mk.change_pct); $("#chg").className = signCls(mk.change_pct);
     $("#chg").title = mk.last_close == null ? "" : `Last ASX close ${fmtPx(mk.last_close)} (${mk.last_close_session})`;
@@ -555,6 +648,8 @@ function renderTape(ts) {
 const mine = a => a === acct || (a && a.startsWith(acct + "~"));
 function renderAccount(s) {
   summary = s;
+  const used = s.positions.length || s.open_orders.length || Object.keys(s.isolated || {}).length || s.cash !== 100000;
+  $("#saveCard").hidden = !used || localStorage.getItem("trade.saved") === acct;
   const all = [{...s, iso: null}, ...Object.entries(s.isolated || {}).map(([tk, v]) => ({...v, iso: tk}))];
   $("#acctEq").textContent = fmtAud(s.value);
   $("#aEq").textContent = fmtAud(s.value); $("#aCash").textContent = fmtAud(s.cash);
@@ -570,12 +665,13 @@ function renderAccount(s) {
     const name = el("td"); const a = el("span", "ticklink", code(p.ticker)); a.onclick = () => selectTicker(p.ticker);
     name.append(a, el("span", "faint", p.iso ? "  isolated" : "  cross"));
     const close = el("button", null, "Close"); close.onclick = () => closePosition(p);
-    const tdc = el("td", "r"); tdc.append(close);
+    const tdc = el("td", "r act"); tdc.append(close);
     tr.append(name, el("td", "r " + signCls(p.qty), fmtInt(p.qty)), el("td", "r", fmtAud(p.notional)),
       el("td", "r", fmtPx(p.entry_price)), el("td", "r", fmtPx(p.mark)),
       el("td", "r " + signCls(p.unrealised_pnl), fmtAud(p.unrealised_pnl)),
       el("td", "r", p.liquidation_price == null ? "–" : fmtPx(p.liquidation_price)),
       el("td", "r", `${p.effective_leverage == null ? "–" : p.effective_leverage.toFixed(2) + "x"} / ${p.max_leverage}x`), tdc);
+    ["Size", "Value", "Entry", "Mark", "PnL", "Liq. price", "Leverage"].forEach((l, i) => { tr.children[i + 1].dataset.l = l; });
     return tr;
   }));
   const ob = $("#ordBody");
@@ -603,7 +699,7 @@ async function renderFills() {
     const buy = mine(t.buyer); const tr = el("tr");
     tr.append(el("td", "faint", fmtTime(Date.parse(t.ts) / 1000, true)), el("td", null, code(t.ticker)),
       el("td", buy ? "up" : "down", buy ? "Buy" : "Sell"), el("td", "r", fmtPx(t.price)), el("td", "r", fmtInt(t.qty)),
-      el("td", "r", fmtAud(t.qty * t.price)));
+      el("td", "r", fmtAud(t.value)));
     return tr;
   }));
 }
@@ -631,12 +727,19 @@ function orderPrice() {
   const b = lastBook;
   return side === "buy" ? (b?.asks[0]?.[0] ?? refs[ticker]?.mark) : (b?.bids[0]?.[0] ?? refs[ticker]?.mark);
 }
+function orderQty() {                                     // whole shares or contracts for what was typed
+  const v = parseFloat($("#qty").value.replace(/[$,\s]/g, "")), p = orderPrice();
+  if (!(v > 0)) return 0;
+  return sizeIn === "qty" ? Math.floor(v) : p > 0 ? Math.floor(v / contractValue(ticker, p) + 1e-9) : 0;
+}
 function updateEstimate() {
-  const q = parseInt($("#qty").value, 10), p = orderPrice(), lev = +$("#lev").value;
+  const q = orderQty(), p = orderPrice(), lev = +$("#lev").value;
   $("#levVal").textContent = lev;
-  if (!(q > 0) || !(p > 0)) { ["#ordVal", "#ordMargin", "#ordFee"].forEach(s => $(s).textContent = "–"); $("#notional").textContent = ""; return; }
-  const v = q * p;
-  $("#notional").textContent = "≈ " + fmtAud(v);
+  const typed = parseFloat($("#qty").value) > 0;
+  if (!(q > 0) || !(p > 0)) { ["#ordVal", "#ordMargin", "#ordFee"].forEach(s => $(s).textContent = "–");
+    $("#notional").textContent = typed && p > 0 ? `least is 1 (${fmtAud(contractValue(ticker, p))})` : ""; return; }
+  const v = q * contractValue(ticker, p);
+  $("#notional").textContent = sizeIn === "aud" ? `= ${fmtInt(q)} ${q === 1 ? unitOf(ticker).slice(0, -1) : unitOf(ticker)}` : "≈ " + fmtAud(v);
   $("#ordVal").textContent = fmtAud(v); $("#ordMargin").textContent = fmtAud(v / lev);
   $("#ordFee").textContent = otype === "market" ? fmtAud(v * 4.5e-4) : fmtAud(v * 1.5e-4) + " if it rests";
 }
@@ -644,14 +747,15 @@ function fillPct(pct) {
   const p = orderPrice(), lev = +$("#lev").value;
   if (!summary || !(p > 0)) return;
   const free = Math.max(0, summary.free_margin);
-  $("#qty").value = Math.floor(free * lev * pct / 100 / p / (1 + 4.5e-4 * lev));
+  const v = free * lev * pct / 100 / (1 + 4.5e-4 * lev);
+  $("#qty").value = Math.floor(sizeIn === "aud" ? v : v / contractValue(ticker, p));
   updateEstimate();
 }
 function showMsg(text, ok) { const m = $("#msg"); m.textContent = text; m.className = "msg " + (ok ? "ok" : "err"); }
 
 async function submitOrder() {
-  const qty = parseInt($("#qty").value, 10);
-  if (!(qty > 0)) return showMsg(`Enter a size in whole ${unitOf(ticker)}.`);
+  const qty = orderQty();
+  if (!(qty > 0)) return showMsg(`Enter a size of at least one ${unitOf(ticker).slice(0, -1)}.`);
   const body = {account: acct, ticker, side, qty, type: otype, leverage: +$("#lev").value, margin_mode: mode,
                 reduce_only: $("#reduceOnly").checked};
   if (otype === "limit") {
@@ -765,8 +869,17 @@ document.querySelectorAll("[data-bt2]").forEach(b => b.onclick = () => {
   if (b.dataset.bt2 === "fills") renderFills();
 });
 ["#qty", "#price", "#lev"].forEach(s => $(s).addEventListener("input", updateEstimate));
+$("#unitBtn").onclick = () => {
+  const q = orderQty(), p = orderPrice();
+  sizeIn = sizeIn === "aud" ? "qty" : "aud"; localStorage.setItem("trade.sizeIn", sizeIn);
+  $("#qty").value = !q ? "" : sizeIn === "qty" ? q : (q * contractValue(ticker, p)).toFixed(2);
+  $("#unitBtn").textContent = sizeIn === "aud" ? "A$ ⇄" : unitOf(ticker) + " ⇄"; updateEstimate();
+};
 $("#midBtn").onclick = () => { $("#price").value = midPrice() ?? ""; updateEstimate(); };
 $("#submitBtn").onclick = submitOrder;
+$("#acctBtn").onclick = $("#saveBtn").onclick = openAccountDialog;
+$("#copyCode").onclick = copyCode; $("#fileCode").onclick = downloadCode; $("#recGo").onclick = openRecovered;
+$("#recIn").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); openRecovered(); } });
 $("#coinBtn").onclick = () => $("#picker").hidden ? openPicker() : closePicker();
 $("#pickQ").addEventListener("input", renderPicker);
 $("#pickQ").addEventListener("keydown", e => {

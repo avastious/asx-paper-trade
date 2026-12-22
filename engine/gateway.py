@@ -11,6 +11,9 @@ request unchanged, gzips large text replies, and in public mode (ASX_PUBLIC_MODE
   - protects accounts with a key: the browser makes a random key and sends it as
     X-Account-Key; opening an account records the key's SHA-256, and viewing or trading that
     account then needs the same key. An account without a recorded key cannot be used,
+  - backs the browser's account up in a cookie (HttpOnly, SameSite=Strict, a year), so an account
+    survives a browser that clears the page's own storage: GET /account/restore returns it to
+    the page. It is set when an account is opened or opened with its recovery code,
   - hides other traders' account ids in the trade and liquidation feeds, and the file paths
     in /health,
   - refuses POST bodies over MAX_BODY_BYTES and rate-limits writes and account openings per
@@ -26,9 +29,11 @@ import hashlib
 import hmac
 import http.client
 import json
+import re
 import threading
 import time as _time
 from collections import deque
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -98,6 +103,11 @@ class AccountKeys:
 
 
 ACCOUNT_FIELDS = ("buyer", "seller", "account", "counterparty", "bankrupt")
+RESTORE_PATH = "/account/restore"
+COOKIE = "asx_account"
+COOKIE_SECONDS = 365 * 24 * 3600
+ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{3,40}")
+ACCOUNT_KEY = re.compile(r"[A-Za-z0-9_-]{%d,128}" % MIN_ACCOUNT_KEY_CHARS)
 ACCOUNT_VIEW_PATHS = ("/perp/account", "/perp/positions")
 MASKED_PATHS = ("/perp/trades", "/perp/liquidations")
 HIDDEN_HEALTH_FIELDS = ("oracle_file", "recovered_state_files")
@@ -154,8 +164,10 @@ class Gateway:
             if not isinstance(obj, dict):
                 return 400, {"error": "body must be a JSON object"}
             if url.path in ACCOUNT_OPEN_PATHS:
-                if not key or len(key) < MIN_ACCOUNT_KEY_CHARS:
-                    return 400, {"error": f"need an X-Account-Key of at least {MIN_ACCOUNT_KEY_CHARS} characters"}
+                if not key or not ACCOUNT_KEY.fullmatch(key):
+                    return 400, {"error": f"need an X-Account-Key of {MIN_ACCOUNT_KEY_CHARS} to 128 letters and digits"}
+                if not isinstance(obj.get("id"), str) or not ACCOUNT_ID.fullmatch(obj["id"]):
+                    return 400, {"error": "need an id of 3 to 40 letters and digits"}
                 if len(self.keys.hashes) >= MAX_PUBLIC_ACCOUNTS:
                     return 503, {"error": "the site is full; try again later"}
                 return None
@@ -170,6 +182,39 @@ class Gateway:
         else:
             return None
         return None if self.keys.check(acct, key) else (403, {"error": "wrong or missing account key"})
+
+    @staticmethod
+    def cookie_account(header: str | None) -> tuple[str | None, str | None]:
+        """(id, key) from the request's Cookie header, or (None, None)."""
+        try:
+            c = SimpleCookie(header or "").get(COOKIE)
+        except CookieError:
+            c = None
+        acct, _, key = c.value.partition(".") if c is not None else ("", "", "")
+        return (acct, key) if ACCOUNT_ID.fullmatch(acct) and ACCOUNT_KEY.fullmatch(key) else (None, None)
+
+    def restore(self, cookie: str | None) -> tuple[int, dict]:
+        acct, key = self.cookie_account(cookie)
+        if acct is not None and self.keys.check(acct, key):
+            return 200, {"id": acct, "key": key}
+        return 404, {"error": "no saved account"}
+
+    def set_cookie(self, method: str, raw_path: str, body: bytes, status: int, key: str | None,
+                   cookie: str | None) -> dict:
+        """Headers that back up the account this request opened or viewed, if not backed up yet."""
+        url = urlparse(raw_path)
+        if not self.s.public_mode or status != 200:
+            return {}
+        if method == "POST" and url.path in ACCOUNT_OPEN_PATHS:
+            acct = json.loads(body)["id"]
+        elif method != "POST" and url.path in ACCOUNT_VIEW_PATHS:
+            acct = parse_qs(url.query)["id"][0]
+        else:
+            return {}
+        if not self.keys.check(acct, key) or self.cookie_account(cookie) == (acct, key):
+            return {}
+        secure = "; Secure" if self.s.site_url().startswith("https://") else ""
+        return {"Set-Cookie": f"{COOKIE}={acct}.{key}; Path=/; Max-Age={COOKIE_SECONDS}; HttpOnly; SameSite=Strict{secure}"}
 
     def after_reply(self, method: str, raw_path: str, body: bytes, status: int, data: bytes,
                     acct: str | None, key: str | None) -> bytes:
@@ -255,6 +300,11 @@ def start_gateway(settings: RuntimeSettings, host: str | None = None, port: int 
                     self.close_connection = True       # do not read a huge body
                 return self._error(*refused, head=head)
             body = self.rfile.read(n) if n else b""
+            cookie = self.headers.get("Cookie")
+            if settings.public_mode and method != "POST" and urlparse(self.path).path == RESTORE_PATH:
+                status, obj = gw.restore(cookie)
+                return self._reply(status, json.dumps(obj).encode("utf-8"), "application/json",
+                                   {"Cache-Control": "no-store"}, head)
             key, acct = self.headers.get("X-Account-Key"), self.headers.get("X-Account-Id")
             refused = gw.authorise(method, self.path, body, key)
             if refused is not None:
@@ -269,7 +319,8 @@ def start_gateway(settings: RuntimeSettings, host: str | None = None, port: int 
                 resp = conn.getresponse()
                 data = gw.after_reply(method, self.path, body, resp.status, resp.read(), acct, key)
                 ctype = resp.getheader("Content-Type", "application/octet-stream")
-                extra = {"Cache-Control": resp.getheader("Cache-Control") or "no-store"}
+                extra = {"Cache-Control": resp.getheader("Cache-Control") or "no-store",
+                         **gw.set_cookie(method, self.path, body, resp.status, key, cookie)}
                 self._reply(resp.status, data, ctype, extra, head)
             except (OSError, http.client.HTTPException):
                 self._error(502, {"error": "market service not reachable (starting or restarting)"}, head)

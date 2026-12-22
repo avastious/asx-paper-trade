@@ -32,7 +32,7 @@ today. Change uses the raw close (as brokers show it), so an ex-dividend morning
 
 `^AXJO` is a perp-only market (`PERP_ONLY_TICKERS` in `config/market.py`): no spot book. Its
 fair price is the oracle's `^AXJO` record as published (overnight model, delayed index by day).
-One contract is A$1 per index point (about A$8,900), whole contracts. Price step 0.1 point
+One contract is A$0.01 per index point (about A$89), whole contracts (`engine/contracts.py`). Price step 0.1 point
 (`TICK_OVERRIDES`; about 0.1 bps), so the book reads 8,889.6 / 8,890.7. Bots quote it at 8x
 their stock sizes and inventory limits (`BOT_SIZE_SCALE`): on the live copy of the oracle
 (overnight, 2026-12-22) the book was about 1 bp wide (0.9 to 1.1 points) with A$1m+ a side
@@ -54,3 +54,18 @@ XJO has no chart history yet (the live service never charted it); it builds up f
 - 24 h volume after a restart is reloaded from the day trade files (`data/market/perps/trades/`).
 - The oracle could publish the previous official close in every state (a `prev_close` field)
   so the market service need not remember it; that is an oracle change for workstream A.
+
+## Accounts and recovery (2026-12-22)
+
+No email or password. An account is a random id and key made by the browser.
+
+- **Automatic:** in public mode the gateway also keeps them in an HttpOnly, SameSite=Strict cookie
+  for a year. If the page's own storage is wiped, `/account/restore` brings the account back.
+- **Recovery code:** press the account at the top right to copy or download it, or to open another
+  account with its code. A card asks the user to save it once they have traded.
+- The page never swaps accounts on its own while the site is restarting, and accounts used before
+  in a browser stay in its `trade.known` list.
+- **Limit:** someone who clears all site data, cookies too, and never saved the code cannot get the
+  account back. The server keeps only a hash of the key, so neither can we.
+
+Order size can be typed in dollars (default) or shares/contracts.

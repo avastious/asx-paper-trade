@@ -13,18 +13,20 @@ MARKET_TICKERS = list(LIVE_STOCKS)
 # ---------------------------------------------------------------------------
 # ASX 200 perp (workstream B, 2026-12-22). The oracle's ^AXJO record is the fair price
 # of a perp-only market shown as "ASX 200" / XJO-PERP (no spot book: an index has no
-# shares). One contract is A$1 per index point (about A$8,900 a contract at 8,900), in
-# whole contracts like the stocks. The price step is 0.1 point (about 0.1 bps), not the
+# shares). One contract is A$0.01 per index point (about A$89 at 8,900; CONTRACT_DIVISORS,
+# engine/contracts.py), in whole contracts like the stocks. The price step is 0.1 point (about 0.1 bps), not the
 # equity table. Bots quote it with INDEX_BOT_SIZE_SCALE times their stock sizes and
-# inventory limits (an index book is deeper than a single stock's, and at the stock
-# sizes a level would round to under one contract at weekends).
+# inventory limits (an index book is deeper than a single stock's).
 # ---------------------------------------------------------------------------
 PERP_ONLY_TICKERS = [ASX_INDEX]
 TICK_OVERRIDES = {ASX_INDEX: 0.1}
 BOT_SIZE_SCALE = {ASX_INDEX: 8.0}
+# A contract is worth price / divisor dollars. Changing one rescales saved positions and
+# orders on the next start (engine/exchange.py _restore); older code cannot read that state.
+CONTRACT_DIVISORS = {ASX_INDEX: 100}
 # Display names for the consumer pages (stocks: config/universe_asx200.py names).
 MARKET_DISPLAY = {ASX_INDEX: {"code": "XJO", "name": "ASX 200", "kind": "index", "unit": "contracts",
-                              "unit_note": "1 contract = A$1 per index point"}}
+                              "unit_note": "1 contract = A$0.01 per index point"}}
 
 # ---------------------------------------------------------------------------
 # ASX price steps for equities (ASX Operating Rules procedures, ASX Trade):
