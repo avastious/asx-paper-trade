@@ -130,3 +130,48 @@ def test_ensure_cache_downloads_only_missing():
     assert got == []                    # nothing missing: no network
     assert not launch.ensure_cache(download=lambda t, d: {"stopped": "rate limited"},
                                    missing=lambda: (["AAA.AX"], []))
+
+
+def test_sigterm_stops_the_first_boot_download(monkeypatch):
+    """Found on Linux: systemd waited 45 s, then killed a launcher that was still downloading."""
+    import threading
+
+    import pytest
+
+    stop = threading.Event()
+    asked = []
+
+    def download(tickers, drivers, sleep):
+        for t in tickers:
+            asked.append(t)
+            if t == "B":
+                stop.set()                 # SIGTERM arrives during the second download
+            sleep(0)
+    with pytest.raises(launch.Stopping):
+        launch.ensure_cache(download=download, missing=lambda: (["A", "B", "C"], []), stop=stop)
+    assert asked == ["A", "B"]
+
+
+def test_main_serves_the_gateway_before_the_download_and_starts_nothing_after_sigterm(monkeypatch):
+    import signal
+
+    order = []
+
+    class Gw:
+        def shutdown(self):
+            order.append("gateway stopped")
+
+    def ensure(stop):
+        order.append("download")
+        signal.raise_signal(signal.SIGTERM)
+        raise launch.Stopping
+    monkeypatch.setattr(launch, "load", lambda: load({"PORT": "18080", "ASX_BOOTSTRAP_CACHE": "1"}))
+    monkeypatch.setattr("engine.gateway.start_gateway", lambda s: order.append("gateway") or Gw())
+    monkeypatch.setattr(launch, "ensure_cache", ensure)
+    monkeypatch.setattr(launch.subprocess, "Popen", lambda *a, **k: order.append("service"))
+    old = signal.getsignal(signal.SIGTERM)
+    try:
+        launch.main([])
+    finally:
+        signal.signal(signal.SIGTERM, old)
+    assert order == ["gateway", "download", "gateway stopped"]

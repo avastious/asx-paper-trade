@@ -48,6 +48,10 @@ def log(msg: str) -> None:
     print(f"{_ts()} launch: {msg}", flush=True)
 
 
+class Stopping(Exception):
+    """SIGTERM arrived during the first-boot download."""
+
+
 # --- commands ------------------------------------------------------------------------------
 
 def build_commands(s: RuntimeSettings, python: str = sys.executable) -> dict[str, list[str]]:
@@ -91,16 +95,23 @@ def missing_cache() -> tuple[list[str], list[str]]:
             [d for d in LIVE_DRIVERS if not _cache_path("hourly", d).exists()])
 
 
-def ensure_cache(download=None, missing=missing_cache) -> bool:
+def ensure_cache(download=None, missing=missing_cache, stop: threading.Event | None = None) -> bool:
     """Download any missing history the live universe needs (free Yahoo, throttled).
-    True if nothing is missing afterwards."""
+    True if nothing is missing afterwards. Raises Stopping between two downloads once `stop`
+    is set, so a stop does not wait minutes for the rest."""
     tickers, drivers = missing()
     if not tickers and not drivers:
         return True
     if download is None:
         from ingest.universe import download_missing as download
     log(f"downloading missing history: {len(tickers)} stocks, {len(drivers)} drivers (free Yahoo, throttled)")
-    res = download(tickers, drivers)
+    kw = {}
+    if stop is not None:
+        def sleep(seconds: float) -> None:
+            if stop.wait(seconds):
+                raise Stopping
+        kw["sleep"] = sleep
+    res = download(tickers, drivers, **kw)
     log(f"history download: downloaded {len(res.get('downloaded', []))}, failed {len(res.get('failed', {}))}, "
         f"stopped: {res.get('stopped')}")
     tickers, drivers = missing()
@@ -226,19 +237,21 @@ def main(argv: list[str] | None = None) -> None:
 
     pre = {}
     if s.bootstrap_cache and not s.offline:
-        pre["oracle"] = ensure_cache
+        pre["oracle"] = lambda: ensure_cache(stop=stop)
     kw = {} if out is None else {"stdout": out, "stderr": subprocess.STDOUT}
     sup = Supervisor(build_commands(s), popen_kw=kw, pre_start=pre)
     gateway = None
     try:
-        sup.start("oracle")
-        stop.wait(ORACLE_HEAD_START_SECONDS)
-        sup.start("market")
+        # The gateway first: a first boot can download for minutes, and meanwhile the site
+        # answers "starting" instead of refusing connections.
         if s.gateway:
             from engine.gateway import start_gateway
             gateway = start_gateway(s)
             log(f"public gateway on {s.http_host}:{s.public_port} -> market 127.0.0.1:{s.market_port}"
                 f" (public mode {'on' if s.public_mode else 'off'})")
+        sup.start("oracle")
+        if not stop.wait(ORACLE_HEAD_START_SECONDS):
+            sup.start("market")
         site = s.site_url()
         print(f"\nTrader page: {site}/trade   Back end: {site}/chart   (Ctrl+C stops everything)\n", flush=True)
         while not stop.is_set():
@@ -246,6 +259,8 @@ def main(argv: list[str] | None = None) -> None:
             sup.poll()
             sup.watch_oracle(s.oracle_file, s.oracle_restart_after)
         log("SIGTERM: stopping")
+    except Stopping:
+        log("SIGTERM: stopping (history download not finished; it resumes at the next start)")
     except KeyboardInterrupt:
         log("Ctrl+C: stopping")
     finally:
