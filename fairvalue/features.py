@@ -65,3 +65,41 @@ def driver_log_return(
 def in_aud_terms(usd_listing_return: np.ndarray, audusd_return: np.ndarray) -> np.ndarray:
     """Log return of a USD-priced listing measured in AUD (AUD price = USD price / AUDUSD)."""
     return usd_listing_return - audusd_return
+
+
+def _last_close_time_at(bars: pd.DataFrame, instants: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """close_time of the last bar whose close_time <= each instant (NaT if none)."""
+    close_times = pd.DatetimeIndex(bars["close_time"]).tz_convert("UTC").as_unit("ns")
+    pos = close_times.searchsorted(pd.DatetimeIndex(instants).as_unit("ns"), side="right") - 1
+    return pd.DatetimeIndex([close_times[p] if p >= 0 else pd.NaT for p in pos], tz="UTC")
+
+
+def extended_log_return(
+    yahoo: pd.DataFrame, xyz: pd.DataFrame | None, anchors: pd.DatetimeIndex, snapshots: pd.DatetimeIndex
+) -> np.ndarray:
+    """Yahoo driver return from the anchor to its last bar closed by the snapshot, plus the 24/7
+    xyz perp's move from that bar's close time to the snapshot (bars closed at or before each).
+
+    When Yahoo is live the two instants coincide and the xyz leg is 0; when Yahoo is shut
+    (weekends, the daily futures break, US holidays) the xyz perp carries the move. Without xyz
+    data for an instant the xyz leg is 0, i.e. the plain Yahoo return.
+    """
+    base = driver_log_return(yahoo, anchors, snapshots)
+    if xyz is None or not len(xyz):
+        return base
+    t_y = _last_close_time_at(yahoo, snapshots)
+    leg = np.log(level_at(xyz, snapshots) / level_at(xyz, t_y))
+    later = np.asarray(pd.DatetimeIndex(snapshots) > t_y) & ~np.asarray(pd.isna(t_y))
+    leg = np.where(later & np.isfinite(leg), leg, 0.0)
+    return base + leg
+
+
+def substituted_log_return(
+    yahoo: pd.DataFrame, xyz: pd.DataFrame | None, anchors: pd.DatetimeIndex, snapshots: pd.DatetimeIndex
+) -> np.ndarray:
+    """The xyz perp's own return from the anchor to the snapshot; the Yahoo return where xyz has no data."""
+    base = driver_log_return(yahoo, anchors, snapshots)
+    if xyz is None or not len(xyz):
+        return base
+    alt = driver_log_return(xyz, anchors, snapshots)
+    return np.where(np.isfinite(alt), alt, base)
