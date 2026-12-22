@@ -59,3 +59,7 @@ which need a card for sign-up.
 
 - 2026-12-22: goal recorded; Windows auto-start as a stopgap; plan written; workstreams A,
   B and C started in parallel.
+- 2026-12-22 (C): cloud-ready: env settings (`config/runtime.py`), public gateway with public mode
+  (`engine/gateway.py`), launcher with SIGTERM/backoff/watchdog, Dockerfile, `deploy/` guides;
+  recommended host Oracle Cloud Always Free (Sydney), fallback Railway Free
+  (`reports/cloud_hosting.md`). Sign-up awaits the user's approval.
