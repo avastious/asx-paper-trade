@@ -1,0 +1,12 @@
+#cloud-config
+# Optional: paste into "Show advanced options > Management > Cloud-init script" when creating
+# the Oracle Cloud instance (Ubuntu 24.04). It clones the repo and runs deploy/setup_vm.sh.
+# Works only if the repo is public; for a private repo leave this out and follow
+# deploy/oracle-cloud.md step 5 (upload a copy, then setup_vm.sh --src).
+# Set SITE below to <your-public-ip-with-dashes>.sslip.io once you know the IP, or leave it
+# empty for plain HTTP on port 80 and re-run setup_vm.sh with --site later.
+package_update: true
+packages: [git, curl]
+runcmd:
+  - [bash, -c, "git clone -q --depth 1 https://github.com/avastious/asx-paper-trade.git /root/asx-src"]
+  - [bash, -c, "SITE=''; bash /root/asx-src/deploy/setup_vm.sh --src /root/asx-src ${SITE:+--site $SITE} > /var/log/asx-setup.log 2>&1"]

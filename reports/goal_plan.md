@@ -60,3 +60,7 @@ which need a card for sign-up.
 - 2026-12-22: goal recorded; Windows auto-start as a stopgap; plan written; workstreams A,
   B and C started in parallel.
 - 2026-12-22 (B): markets page at / (ASX 200 first, 24/7 price, change since close, indicated open, 24 h volume, plain-words status), simpler mobile-friendly trade page with a price-details popover, and the ASX 200 as a perp-only market XJO-PERP quoted by the bots; notes in `reports/product_notes.md`.
+- 2026-12-22 (C): cloud-ready: env settings (`config/runtime.py`), public gateway with public mode
+  (`engine/gateway.py`), launcher with SIGTERM/backoff/watchdog, Dockerfile, `deploy/` guides;
+  recommended host Oracle Cloud Always Free (Sydney), fallback Railway Free
+  (`reports/cloud_hosting.md`). Sign-up awaits the user's approval.
