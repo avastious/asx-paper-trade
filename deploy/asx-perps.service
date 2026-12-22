@@ -1,0 +1,33 @@
+# systemd unit for the ASX 24/7 paper market on a Linux VM (deploy/oracle-cloud.md).
+# Installed by deploy/setup_vm.sh to /etc/systemd/system/asx-perps.service.
+# Logs: journalctl -u asx-perps -f      Restart: sudo systemctl restart asx-perps
+[Unit]
+Description=ASX 24/7 paper market (oracle + market + bots + public gateway; paper only)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=asx
+Group=asx
+WorkingDirectory=/opt/asx-perps
+EnvironmentFile=/etc/asx-perps.env
+ExecStart=/opt/asx-perps/.venv/bin/python -m engine.launch
+# The launcher forwards SIGTERM as SIGINT to both services so they save state; give them time.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=45
+Restart=always
+RestartSec=10
+# Keep a runaway from taking the whole VM down (the services use about 300 MB together).
+MemoryMax=900M
+# Light hardening: the app needs only its own folder.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/asx-perps/data
+Environment=MPLBACKEND=Agg MPLCONFIGDIR=/tmp/matplotlib PYTHONUNBUFFERED=1 XDG_CACHE_HOME=/opt/asx-perps/data/.cache
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+# Caddy in front of the gateway (deploy/oracle-cloud.md, step 7). Free automatic HTTPS from
+# Let's Encrypt. Replace SITE with your host name: a domain you own, or the free no-account
+# name <your-ip-with-dashes>.sslip.io (e.g. 203-0-113-7.sslip.io), which points at your IP.
+# setup_vm.sh writes this file with SITE filled in if you pass --site.
+#
+# Plain HTTP only (no host name yet): replace the first line with   :80 {
+
+SITE {
+	encode gzip
+	reverse_proxy 127.0.0.1:8080
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

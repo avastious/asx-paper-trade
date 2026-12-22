@@ -1,0 +1,22 @@
+# Keep the image small and free of local state and secrets.
+.git
+.gitignore
+.claude
+.venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+data
+reports
+tests
+scripts
+deploy
+*.md
+.env
+.env.*
+.vscode
+.idea
+Dockerfile
+.dockerignore
