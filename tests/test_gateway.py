@@ -71,22 +71,69 @@ def test_forwards_everything_when_not_public(upstream):
         srv.shutdown()
 
 
-def test_public_mode_blocks_backend_and_strips_cash(upstream):
+KEY, OTHER = "k" * 64, "z" * 64
+
+
+def test_public_mode_blocks_backend_and_strips_cash(upstream, tmp_path):
     port, seen = upstream
-    srv, base = _gw({"ASX_PUBLIC_MODE": "1"}, port)
+    srv, base = _gw({"ASX_PUBLIC_MODE": "1", "ASX_DATA_DIR": str(tmp_path)}, port)
     try:
-        for p in ("/chart", "/chart/series?ticker=BHP.AX", "/chart/trades?ticker=BHP.AX"):
+        for p in ("/chart", "/chart/series?ticker=BHP.AX", "/chart/trades?ticker=BHP.AX", "/trades", "/account?id=a"):
             assert _req(base + p)[0] == 404
-        assert _req(base + "/chart/tickers")[0] == 200        # the trader page needs it
-        assert _req(base + "/trade")[0] == 200
-        code, _, body = _req(base + "/perp/accounts", {"id": "a", "cash": 1e12})
+        for p in ("/chart/tickers", "/trade", "/", "/markets", "/api/markets"):       # the site's pages
+            assert _req(base + p)[0] == 200
+        assert _req(base + "/orders", {"account": "a"})[0] == 404                     # spot is not public
+        code, _, body = _req(base + "/perp/accounts", {"id": "a", "cash": 1e12}, {"X-Account-Key": KEY})
         assert code == 200 and json.loads(body)["body"] == {"id": "a"}
-        code, _, body = _req(base + "/perp/orders", {"account": "a", "ticker": "BHP.AX", "side": "buy", "qty": 1})
-        assert json.loads(body)["body"]["qty"] == 1
         assert _req(base + "/perp/orders", b"x" * (MAX_BODY_BYTES + 1))[0] == 413
         assert not any(p.startswith("/chart/series") for _, p, _ in seen)
     finally:
         srv.shutdown()
+
+
+def test_an_account_needs_its_own_key(upstream, tmp_path):
+    port, seen = upstream
+    env = {"ASX_PUBLIC_MODE": "1", "ASX_DATA_DIR": str(tmp_path)}
+    srv, base = _gw(env, port)
+    order = {"account": "a", "ticker": "BHP.AX", "side": "buy", "qty": 1}
+    try:
+        assert _req(base + "/perp/accounts", {"id": "a"})[0] == 400                   # no key
+        assert _req(base + "/perp/accounts", {"id": "a"}, {"X-Account-Key": "short"})[0] == 400
+        assert _req(base + "/perp/accounts", {"id": "a"}, {"X-Account-Key": KEY})[0] == 200
+    finally:
+        srv.shutdown()
+    srv, base = _gw(env, port)                                                        # keys survive a restart
+    try:
+        n = len(seen)
+        for path in ("/perp/orders", "/perp/cancel", "/perp/leverage", "/perp/margin"):
+            assert _req(base + path, order)[0] == 403
+            assert _req(base + path, order, {"X-Account-Key": OTHER})[0] == 403
+        assert _req(base + "/perp/orders", {**order, "account": "nobody"}, {"X-Account-Key": KEY})[0] == 403
+        assert _req(base + "/perp/account?id=a", headers={"X-Account-Key": OTHER})[0] == 403
+        assert _req(base + "/perp/account?id=nobody", headers={"X-Account-Key": KEY})[0] == 404
+        assert _req(base + "/perp/account?id=a&id=b", headers={"X-Account-Key": KEY})[0] == 400
+        assert len(seen) == n                                                         # none reached the market
+        assert _req(base + "/perp/orders", order, {"X-Account-Key": KEY})[0] == 200
+        assert _req(base + "/perp/account?id=a", headers={"X-Account-Key": KEY})[0] == 200
+        assert KEY not in (tmp_path / "market" / "account_keys.json").read_text()     # only its hash is stored
+    finally:
+        srv.shutdown()
+
+
+def test_feeds_hide_other_accounts_and_health_hides_paths(tmp_path):
+    gw = Gateway(load({"ASX_PUBLIC_MODE": "1", "ASX_DATA_DIR": str(tmp_path)}))
+    gw.keys.record("a", KEY)
+    trades = json.dumps([{"buyer": "a", "seller": "b", "price": 1}, {"buyer": "a~BHP.AX", "seller": "ab"}]).encode()
+    mine = json.loads(gw.after_reply("GET", "/perp/trades?limit=5", b"", 200, trades, "a", KEY))
+    assert mine == [{"buyer": "a", "seller": "other", "price": 1}, {"buyer": "a~BHP.AX", "seller": "other"}]
+    for key in (None, OTHER):
+        out = json.loads(gw.after_reply("GET", "/perp/trades", b"", 200, trades, "a", key))
+        assert {v for t in out for k, v in t.items() if k != "price"} == {"other"}
+    liq = json.dumps({"liquidations": [{"account": "b"}], "adl": [{"bankrupt": "b", "counterparty": "c"}]}).encode()
+    out = gw.after_reply("GET", "/perp/liquidations", b"", 200, liq, None, None)
+    assert json.loads(out) == {"liquidations": [{"account": "other"}], "adl": [{"bankrupt": "other", "counterparty": "other"}]}
+    h = json.dumps({"oracle_stale": False, "oracle_file": "/x", "recovered_state_files": []}).encode()
+    assert json.loads(gw.after_reply("GET", "/health", b"", 200, h, None, None)) == {"oracle_stale": False}
 
 
 def test_gzip_when_accepted(upstream):

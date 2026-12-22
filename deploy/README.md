@@ -46,24 +46,26 @@ The oracle (8765) and market (8766) always bind 127.0.0.1. Only the gateway is p
 
 ## Public endpoints (public mode)
 
-Open (read only): `/trade`, `/trade/candles`, `/static/vendor/*`, `/health`, `/reference`,
-`/book`, `/trades`, `/chart/tickers` (the trader page uses it), `/perp/reference`,
-`/perp/book`, `/perp/trades`, `/perp/funding`, `/perp/liquidations`, `/perp/insurance`.
+Open (read only): `/`, `/markets`, `/api/markets`, `/trade`, `/trade/candles`,
+`/static/vendor/*`, `/health` (without file paths), `/chart/tickers` (the trade page uses
+it), `/perp/reference`, `/perp/book`, `/perp/trades` and `/perp/liquidations` (other
+traders' ids shown as "other"), `/perp/funding`, `/perp/insurance`.
 
-Open (the user's own paper trading): `GET /account`, `GET /perp/account`,
-`POST /accounts`, `/perp/accounts` (the gateway drops any `cash` field, so the default
-balance applies; at most 10 a client address an hour), `/orders`, `/cancel`,
-`/perp/orders`, `/perp/cancel`, `/perp/leverage`, `/perp/margin` (240 writes a client a
-minute, 16 KB bodies at most).
+Needs the account's own key (`X-Account-Key`, made by the browser; the server keeps only its
+SHA-256 in `data/market/account_keys.json`): `GET /perp/account`, `/perp/positions`, `POST
+/perp/orders`, `/perp/cancel`, `/perp/leverage`, `/perp/margin` (240 writes a client a
+minute, 16 KB bodies). `POST /perp/accounts` opens an account and records its key (any
+`cash` field is dropped; 10 a client address an hour, 5,000 accounts in total). Accounts
+without a recorded key, such as ones made locally, cannot be used through the public site.
+Serve the site over HTTPS, or keys travel in the clear.
 
-Blocked (`ASX_PUBLIC_BLOCK`, default): `/chart`, `/chart/`, `/chart/series`,
-`/chart/trades` (the operator's back-end view). The oracle's own API is never exposed.
+Blocked (`ASX_PUBLIC_BLOCK`, default): the back-end view (`/chart`, `/chart/series`,
+`/chart/trades`) and all spot routes. The oracle's own API is never exposed.
 
 Known gaps in the market service, for whoever owns `engine/service.py` (not changed here):
 
-1. **No authentication.** Anyone who knows or guesses a paper account id can read it and
-   trade it. Fine for a paper demo; before any public launch give each account a random
-   secret (made by the server, kept in the browser) and check it on every account route.
+1. **Authentication** is done by the gateway in public mode only (above). The market service
+   itself has none, so it must stay on 127.0.0.1.
 2. `/health` shows the oracle file's full path; drop it or make it relative in public mode.
 3. Account count is unbounded (state and trade logs grow); the gateway's per-address
    limit slows this but a cap or expiry for idle accounts belongs in the service.

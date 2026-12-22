@@ -365,6 +365,7 @@ let ticker = new URLSearchParams(location.search).get("ticker") || localStorage.
 let interval = +(localStorage.getItem("trade.interval") || 60);
 let side = "buy", otype = "market", mode = "cross";
 let acct = localStorage.getItem("trade.account");
+let acctKey = localStorage.getItem("trade.key") || Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
 let tickers = [], refs = {}, lastBook = null, lastMark = null, summary = null;
 let lastCandleTime = 0, candleKey = "";
 
@@ -383,19 +384,24 @@ const signCls = v => v > 0 ? "up" : v < 0 ? "down" : "";
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 async function api(path, body) {
-  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {cache: "no-store"});
+  const headers = {"X-Account-Key": acctKey, "X-Account-Id": acct || ""};   // the key proves this browser owns the account
+  if (body) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, body ? {method: "POST", headers, body: JSON.stringify(body)} : {cache: "no-store", headers});
   let data = null; try { data = await r.json(); } catch (e) {}
   return {status: r.status, data};
 }
 
 /* ---------- account ---------- */
-async function ensureAccount() {
-  if (!acct) { acct = "trader-" + Math.random().toString(36).slice(2, 8); }
+const randHex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
+const newAccountId = () => "trader-" + randHex(4);
+async function ensureAccount(tries = 3) {
+  localStorage.setItem("trade.key", acctKey);
+  if (!acct) acct = newAccountId();
   const r = await api("/perp/account?id=" + encodeURIComponent(acct));
   if (r.status === 404) {
     const c = await api("/perp/accounts", {id: acct});
-    if (c.status !== 200 && c.status !== 409) { acct = "trader-" + Math.random().toString(36).slice(2, 8); return ensureAccount(); }
-  }
+    if (c.status !== 200 && tries > 0) { acct = newAccountId(); return ensureAccount(tries - 1); }
+  } else if (r.status === 403 && tries > 0) { acct = newAccountId(); return ensureAccount(tries - 1); }
   localStorage.setItem("trade.account", acct);
   $("#acctId").textContent = acct;
 }

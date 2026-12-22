@@ -44,12 +44,16 @@ LOCAL_HOST = "127.0.0.1"
 
 # Public mode: paths the gateway refuses. The back-end chart page (/chart) and its data
 # series are for the operator; /chart/tickers stays open because the trader page uses it.
-DEFAULT_PUBLIC_BLOCK = ("/chart", "/chart/", "/chart/series", "/chart/trades")
+# The spot book's routes are off too: the public site trades perps only.
+DEFAULT_PUBLIC_BLOCK = ("/chart", "/chart/", "/chart/series", "/chart/trades",
+                        "/accounts", "/account", "/orders", "/cancel", "/trades", "/book", "/reference")
 # Account-opening routes whose "cash" field is dropped in public mode (the default
 # starting balance applies), so nobody can open a paper account with any balance.
 ACCOUNT_OPEN_PATHS = ("/accounts", "/perp/accounts")
 MAX_BODY_BYTES = 16 * 1024                      # largest POST body accepted in public mode
 WRITES_PER_MINUTE_PER_CLIENT = 240              # POSTs per client address per minute (public mode)
+MAX_PUBLIC_ACCOUNTS = 5000                      # accounts the public site will open in total
+MIN_ACCOUNT_KEY_CHARS = 32                      # the browser's random account key (X-Account-Key)
 ACCOUNTS_PER_HOUR_PER_CLIENT = 10               # account openings per client address per hour
 
 
@@ -124,6 +128,11 @@ class RuntimeSettings:
     @property
     def oracle_file(self) -> Path:
         return self.live_dir / "latest.json"
+
+    @property
+    def account_keys_file(self) -> Path:
+        """Hashes of the public accounts' keys (engine/gateway.py). Never the keys themselves."""
+        return self.market_dir / "account_keys.json"
 
     @property
     def custom_data_dir(self) -> bool:
