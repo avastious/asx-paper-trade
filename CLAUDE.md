@@ -2,6 +2,12 @@
 
 A paper-trading service, separate from the Aureous platform (which runs on Hyperliquid markets), where individual ASX stocks trade 24/7 as perpetuals. Full build plan: "ASX 24/7 paper market: after-hours fair price build plan", https://claude.ai/artifact/XGxDMe6mvHkeFRh5pKh56S
 
+## Primary goal (2026-12-22, from the user)
+
+A working **24/7 price indicator for ASX stocks and the ASX 200: Hyperliquid for the ASX.** Market-making bots run a paper market that reflects overnight and weekend prices fairly accurately and shows where each stock should open before the real open. It runs **in the cloud** so the site stays up with the PC off. Inspiration: Aureous (aureous.trade, repo `avastious/papertrading-perps`). Aim: a paper-trading website where Australian traders trade perps 24/7, possibly a real-money system like Hyperliquid later. Every change must serve this: good for users, prices accurate at any time of day, a clean and simple look for consumers (not complicated). Change course when that makes a better product. Plan and progress: `reports/goal_plan.md`.
+
+Approval needed first: deletes, secrets, new accounts or sign-ins (a cloud host sign-up included) and any real-money step. Cloud hosting must fit a free tier (see the no-paid-services rule).
+
 ## How it works
 
 - **Fair price.** Each stock's fair price is anchored at the official ASX close (closing auction, ~16:10 Sydney). Overnight it moves with SPI 200 futures, S&P 500 futures (ES=F), AUD/USD, copper/gold/oil, and US listings where they exist (BHP, RMD). At the real ASX opening auction (~9:59 Sydney, staggered by ticker group) it hands over to the real price.
@@ -17,9 +23,10 @@ A paper-trading service, separate from the Aureous platform (which runs on Hyper
 3. Perps: margin, mark price, funding, liquidations. *(done)*
 4. Refinements, free parts only: a wider universe toward the ASX 200 and rule-based announcement handling (no Claude API, no paid feed, no pre-open auction blend). *(done: live universe top 50, announcement rules; notes in `reports/phase4_notes.md`)*
 
-5. *(proposal only, not started)* Integration with the Aureous site (`avastious/papertrading-perps`): `reports/integration_aureous.md`.
+5. *(superseded 2026-12-22 by the primary goal: a standalone site in the Aureous style, not a plug-in to the Aureous repo)* Integration proposal: `reports/integration_aureous.md`.
+6. **Cloud ASX 24/7** (the primary goal, started 2026-12-22): plan in `reports/goal_plan.md`.
 
-Do not start a later phase until the user asks for it.
+Do not start a phase beyond the plan in `reports/goal_plan.md` until the user asks for it.
 
 ### Phase 0 spec
 
@@ -42,7 +49,7 @@ Do not start a later phase until the user asks for it.
 2. **Band shape** stays as calibrated: zero at the close, square-root growth to the 22:00 band, linear between marks, held after 09:59.
 3. **Model blend.** After each mark the outgoing snapshot model hands over to the incoming one linearly over 15 minutes (09:50 to 09:59: over the 9-minute gap). Both are applied to the same drivers at t, so no look-ahead; at a mark instant the value is still the Phase 0 prediction.
 4. **Dividends** for live come from the hand-kept `data/corporate_actions.csv`; without an entry the record is flagged `dividend_source: none`. No paid dividend source.
-5. **Auto-start** (Windows Task Scheduler) is left for later.
+5. **Auto-start** (2026-12-22): Windows Task Scheduler task "ASX Paper Market" (`scripts/install_autostart.ps1`, remove with `scripts/uninstall_autostart.ps1`) starts `engine.launch` with the windowless `pythonw.exe` at logon and checks every 5 minutes; the launcher restarts a service that stops. Log: `data/live/logs/launch.log`. A stopgap until the cloud host.
 
 ## Decisions (2026-12-20, after Phase 2)
 
