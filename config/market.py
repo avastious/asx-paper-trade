@@ -5,10 +5,26 @@ zoneinfo); nothing in this file is a UTC offset.
 """
 from datetime import time
 
-from config.universe import LIVE_STOCKS
+from config.universe import ASX_INDEX, LIVE_STOCKS
 
-# Tradable tickers: the live universe's stocks (config/universe.py). ^AXJO stays an oracle row only.
+# Tradable tickers: the live universe's stocks (config/universe.py), on spot and perps.
 MARKET_TICKERS = list(LIVE_STOCKS)
+
+# ---------------------------------------------------------------------------
+# ASX 200 perp (workstream B, 2026-12-22). The oracle's ^AXJO record is the fair price
+# of a perp-only market shown as "ASX 200" / XJO-PERP (no spot book: an index has no
+# shares). One contract is A$1 per index point (about A$8,900 a contract at 8,900), in
+# whole contracts like the stocks. The price step is 0.1 point (about 0.1 bps), not the
+# equity table. Bots quote it with INDEX_BOT_SIZE_SCALE times their stock sizes and
+# inventory limits (an index book is deeper than a single stock's, and at the stock
+# sizes a level would round to under one contract at weekends).
+# ---------------------------------------------------------------------------
+PERP_ONLY_TICKERS = [ASX_INDEX]
+TICK_OVERRIDES = {ASX_INDEX: 0.1}
+BOT_SIZE_SCALE = {ASX_INDEX: 8.0}
+# Display names for the consumer pages (stocks: config/universe_asx200.py names).
+MARKET_DISPLAY = {ASX_INDEX: {"code": "XJO", "name": "ASX 200", "kind": "index", "unit": "contracts",
+                              "unit_note": "1 contract = A$1 per index point"}}
 
 # ---------------------------------------------------------------------------
 # ASX price steps for equities (ASX Operating Rules procedures, ASX Trade):

@@ -78,30 +78,31 @@ def level_sizes(params: BotParams, fair: float, sigma: float, size_mult: float) 
 
 def build_quotes(params: BotParams, fair: float, sigma: float, q: int, limit: int, state: SessionState, now,
                  auction_start: pd.Timestamp, flow_signal: float = 0.0, learning_weight: float = 0.0,
-                 band: tuple[float, float] | None = None) -> list[Quote]:
-    """The bot's desired ladder (bids best first, then asks best first)."""
+                 band: tuple[float, float] | None = None, ticker: str | None = None) -> list[Quote]:
+    """The bot's desired ladder (bids best first, then asks best first). `ticker` picks a
+    market's own price step (engine/ticks.py), if it has one."""
     spread_mult, size_mult = state_multipliers(state, now, auction_start)
     q_rel = q / limit if limit > 0 else 0.0
     centre = fair * reservation_price(1.0, q_rel, params.gamma, sigma, params.tau)
     centre += fair * learning_weight * sigma * max(-1.0, min(1.0, flow_signal))
     delta = half_spread(params.delta_min_bps / 1e4, params.kappa, sigma) * spread_mult
     sizes = level_sizes(params, fair, sigma, size_mult)
-    lo_u = round_up(band[0]) if band is not None else 1
-    hi_u = round_down(band[1]) if band is not None else None
+    lo_u = round_up(band[0], ticker) if band is not None else 1
+    hi_u = round_down(band[1], ticker) if band is not None else None
     out = []
     for side, capacity in (("buy", limit - q), ("sell", limit + q)):
         prev = None
         for k, size in enumerate(sizes):
             off = delta * (1 + k * params.level_spacing)
             if side == "buy":
-                u = round_down(centre * (1 - off))
+                u = round_down(centre * (1 - off), ticker)
                 if prev is not None and u >= prev:
-                    u = prev - tick_units(prev - 1)
+                    u = prev - tick_units(prev - 1, ticker)
                 u = max(u, lo_u)                     # clamp into the price band
             else:
-                u = round_up(centre * (1 + off))
+                u = round_up(centre * (1 + off), ticker)
                 if prev is not None and u <= prev:
-                    u = prev + tick_units(prev + 1)
+                    u = prev + tick_units(prev + 1, ticker)
                 if hi_u is not None:
                     u = min(u, hi_u)
             if u == prev or u <= 0 or (hi_u is not None and not lo_u <= u <= hi_u):
@@ -116,10 +117,11 @@ def build_quotes(params: BotParams, fair: float, sigma: float, q: int, limit: in
 
 
 def needs_refresh(now, last_time, fair: float, last_fair: float | None,
-                  every_seconds: float = BOT_REFRESH_SECONDS, ticks: int = BOT_REFRESH_TICKS) -> bool:
+                  every_seconds: float = BOT_REFRESH_SECONDS, ticks: int = BOT_REFRESH_TICKS,
+                  ticker: str | None = None) -> bool:
     """Refresh every `every_seconds`, or sooner when the fair price moved more than `ticks` steps."""
     if last_time is None or last_fair is None:
         return True
     if to_utc(now) - to_utc(last_time) >= pd.Timedelta(seconds=every_seconds):
         return True
-    return abs(fair - last_fair) > ticks * tick_size(fair) + 1e-12
+    return abs(fair - last_fair) > ticks * tick_size(fair, ticker) + 1e-12

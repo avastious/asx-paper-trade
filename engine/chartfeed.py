@@ -38,6 +38,8 @@ def _num(v):
 
 
 def _mid(x, tk):
+    if tk not in x.books:            # e.g. the ASX 200: a perp-only market has no spot book
+        return None
     b, a = x.best_bid(tk), x.best_ask(tk)
     return None if b is None or a is None else (b + a) / 2
 
@@ -128,8 +130,8 @@ class DemoFlow:
     def _limit_price(self, ref, side: str) -> float:
         off = abs(self.rng.normal(0.0, DEMO_LIMIT_OFFSET_BPS)) / 1e4
         if side == "buy":
-            return from_units(round_down(ref.price * math.exp(-off)))
-        return from_units(round_up(ref.price * math.exp(off)))
+            return from_units(round_down(ref.price * math.exp(-off), ref.ticker))
+        return from_units(round_up(ref.price * math.exp(off), ref.ticker))
 
     def step(self, now) -> int:
         """Send this interval's orders and cancel expired ones. Returns how many were sent."""
@@ -147,7 +149,7 @@ class DemoFlow:
                 notional = SIM_ORDER_NOTIONAL_MEDIAN * math.exp(self.rng.normal(0, SIM_ORDER_NOTIONAL_SIGMA))
                 qty = max(1, int(notional / ref.price))
                 limit = self.rng.random() < DEMO_LIMIT_PROB
-                if self.rng.random() >= DEMO_PERP_SHARE:
+                if tk in svc.exchange.books and self.rng.random() >= DEMO_PERP_SHARE:
                     x, acct = svc.exchange, DEMO_SPOT
                     pos = x.accounts[acct].positions.get(tk, 0)
                     side = "sell" if pos >= qty and self.rng.random() < 0.5 else "buy"
