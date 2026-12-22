@@ -1,14 +1,37 @@
 # Handover (2026-12-22, from the PC session)
 
-| Workstream | State | Where |
-|---|---|---|
-| B, consumer site and XJO-PERP | Done, tested, running on the PC | main |
-| C, cloud packaging | Code done and tested; nothing deployed | main, and branch `workstream-c-cloud` |
-| A, price accuracy | **In progress on the PC. No results yet; nothing adopted** | will be pushed as `workstream-a-accuracy` |
+Start here; no need to reread the old chat. The goal is at the top of `CLAUDE.md`, the plan
+in `reports/goal_plan.md`: Hyperliquid for the ASX, a clean 24/7 paper-perp site with
+accurate prices, hosted in the cloud for free.
 
-Tests on main with the PC's `data/` cache: 388 passed. Without `data/`, some tests skip and
-`tests/test_universe.py::test_downloader_skips_cached_retries_once_on_rate_limit_then_stops`
-fails because it needs `data/daily_CBA_AX.csv`.
+**Rules:** no paid services, ever. Paper only. These go to the user first: sign-ups, secrets,
+deletes, real money.
+
+## Where things stand
+
+Phases 0 to 4 are done. Phase 5 (plugging into Aureous) was replaced by the goal above, which
+is phase 6. It was split between three agents:
+
+| Agent's brief | State | Branch |
+|---|---|---|
+| A: use Hyperliquid's 24/7 markets for overnight and weekend prices, if they backtest better | **Still running, no results, nothing adopted** | `worktree-agent-ab52cdec505938170` (local); to be pushed as `workstream-a-accuracy` |
+| B: markets page, simpler trade page, ASX 200 perp | Done, merged to main | none left to merge |
+| C: package for a free cloud host | Done, merged to main; not deployed | `workstream-c-cloud` (same as main) |
+
+Only A is left to review, test and merge. It runs inside the old chat: closing that chat
+before it finishes stops it. Its files, committed or not, are in
+`.claude/worktrees/agent-ab52cdec505938170`.
+
+## Run and test
+
+- Tests: `uv run pytest`. Main, with the PC's `data/` cache: 388 passed. Without `data/`, some
+  tests skip and `test_universe.py::test_downloader_skips_cached_retries_once_on_rate_limit_then_stops` fails.
+- On the PC the market runs by itself: Task Scheduler task "ASX Paper Market" starts it at
+  login (`scripts/install_autostart.ps1`; remove with `uninstall_autostart.ps1`). So don't also
+  run `engine.launch`: ports 8765 and 8766 are taken.
+- Site: http://127.0.0.1:8766 (markets), `/trade`, `/chart` (back end). Log: `data/live/logs/launch.log`.
+- To load new code: stop the task, end its leftover `pythonw` processes (`engine.launch`,
+  `oracle.service`, `engine.service`), start the task.
 
 ## A: accuracy
 
