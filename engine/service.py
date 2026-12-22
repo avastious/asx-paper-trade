@@ -16,6 +16,12 @@ on http://127.0.0.1:8766 (localhost only, standard library):
                    "type": "limit" | "market", "price": 45.12, "qty": 100}
   POST /cancel    {"account": "alice", "order_id": 123}
 
+Consumer pages (workstream B): http://127.0.0.1:8766/ (or /markets) lists the markets,
+ASX 200 first, with the 24/7 price, change since the last ASX close, 24 h volume and the
+indicated open (engine/markets.py); /trade?ticker=CBA.AX is the trade page.
+  GET  /api/markets                      the markets page's data (engine/markets.py)
+The ASX 200 (^AXJO, shown as XJO-PERP) trades on perps only (PERP_ONLY_TICKERS, config/market.py).
+
 Live chart (Phase 4): open http://127.0.0.1:8766/chart in a browser. Data routes:
   GET  /chart/tickers                    stocks, with state and any announcement rule
   GET  /chart/series?ticker=BHP.AX&since=<unix s>   fair, oracle, band, book mid, perp mark
@@ -65,13 +71,14 @@ from bots.avellaneda import BotParams
 from bots.marketmaker import MarketMakerBot
 from config.market import (
     BOT_REFRESH_SECONDS, BOTS, LIVE_BOTS, FEED_DEGRADED_SIGMA_MULT, LEARNING_WEIGHT, MARKET_HTTP_HOST, MARKET_HTTP_PORT,
-    MARKET_TICKERS, ORACLE_STALE_SECONDS, STATE_SAVE_EVERY_SECONDS, USER_STARTING_CASH,
+    MARKET_TICKERS, ORACLE_STALE_SECONDS, PERP_ONLY_TICKERS, STATE_SAVE_EVERY_SECONDS, USER_STARTING_CASH,
 )
 from config.perps import INSURANCE_ACCOUNT, PERP_STARTING_CASH
 from engine.exchange import Exchange
 from engine.chartfeed import CANDLE_INTERVALS, ChartRecorder, DemoFlow, candles, trades_json
 from engine.feed import feed_health, ticker_feed_status
 from engine.funding import funding_rate
+from engine.markets import LastClose, VolumeTracker, cached_previous_close, markets_view
 from engine.perps import ISO_SEP, PerpExchange
 from engine.reference import daytime_sigma, reference_from_record
 from ingest.durable import Unreadable, move_aside, read_json
@@ -99,6 +106,7 @@ def cached_day_sigma(ticker: str, day) -> float:
 STATIC = Path(__file__).resolve().parent / "static"
 CHART_PAGE = STATIC / "chart.html"
 TRADE_PAGE = STATIC / "trade.html"
+MARKETS_PAGE = STATIC / "markets.html"
 VENDOR_FILES = {"lightweight-charts.js": "application/javascript; charset=utf-8",
                 "LICENSE-lightweight-charts": "text/plain; charset=utf-8"}
 
@@ -119,10 +127,12 @@ class StaticFile(HtmlPage):
 class MarketService:
     def __init__(self, store: Path = MARKET_DIR, oracle_file: Path = ORACLE_FILE, tickers=MARKET_TICKERS,
                  bots=BOTS, learning_weight: float = LEARNING_WEIGHT, day_sigma=cached_day_sigma,
-                 chart_store: Path | None = None, demo_flow: bool = False):
+                 chart_store: Path | None = None, demo_flow: bool = False, perp_only=PERP_ONLY_TICKERS,
+                 previous_close=cached_previous_close):
         self.store = Path(store)
         self.oracle_file = Path(oracle_file)
-        self.tickers = list(tickers)
+        self.tickers = list(tickers)                   # spot and perps
+        self.perp_tickers = self.tickers + [tk for tk in perp_only if tk not in self.tickers]   # + perp-only (ASX 200)
         self.bot_params = [BotParams(**b) for b in bots]
         self.learning_weight = learning_weight
         self.day_sigma = day_sigma
@@ -150,10 +160,14 @@ class MarketService:
             for tk in list(self.perps.oracle):    # trade perps only on a fresh oracle
                 self.perps.mark_oracle_stale(tk)
         else:
-            self.perps = PerpExchange(self.tickers, store=self.perp_store)
-        for x in (self.exchange, self.perps):   # a wider universe than the saved state: new books
-            for tk in self.tickers:
+            self.perps = PerpExchange(self.perp_tickers, store=self.perp_store)
+        for x, tks in ((self.exchange, self.tickers), (self.perps, self.perp_tickers)):   # new books for new markets
+            for tk in tks:
                 x.add_ticker(tk)
+        self.volume = VolumeTracker()                  # 24 h perp traded value (markets page)
+        self.volume.load(self.perp_store / "trades", self.clock())
+        self.perps.trade_listeners.append(self.volume.on_trade)
+        self.last_close = LastClose(self.store / "last_close.json", fallback=previous_close)
         self.perp_bots: list[MarketMakerBot] = []
         self.bots: list[MarketMakerBot] = []
         self.refs = {}
@@ -183,7 +197,7 @@ class MarketService:
                      for p in self.bot_params]
 
     def _make_perp_bots(self, fair0: dict) -> None:
-        self.perp_bots = [MarketMakerBot(p, self.perps, self.tickers, fair0, self.learning_weight)
+        self.perp_bots = [MarketMakerBot(p, self.perps, self.perp_tickers, fair0, self.learning_weight)
                           for p in self.bot_params]
 
     def _read_oracle(self) -> None:
@@ -200,7 +214,9 @@ class MarketService:
         self.oracle_mtime = mtime
         self.oracle_generated_at = to_utc(pd.Timestamp(payload["generated_at"]))
         self.feed = payload.get("feed")
-        self._records = [r for r in payload.get("prices", []) if r.get("ticker") in self.tickers]
+        self._records = [r for r in payload.get("prices", []) if r.get("ticker") in self.perp_tickers]
+        for r in self._records:
+            self.last_close.update(r)
 
     def tick(self, now=None) -> None:
         """Read the oracle, update references and bands, refresh the bots."""
@@ -228,7 +244,7 @@ class MarketService:
                         self.perps.mark_oracle_stale(tk)
                     self.refs = {}
                 self.oracle_stale = True
-                self.feed_status = {tk: "failing" for tk in self.tickers} if reason == "feed_failing" else {}
+                self.feed_status = {tk: "failing" for tk in self.perp_tickers} if reason == "feed_failing" else {}
                 self.perps.step(now)          # funding settles on the hour (no samples: rate 0)
                 return
             self.oracle_stale = False
@@ -254,18 +270,21 @@ class MarketService:
                     if ann.get("sigma_mult"):   # price-sensitive announcement: wider band and spreads
                         ref = replace(ref, sigma=ref.sigma * float(ann["sigma_mult"]))
                     self.refs[ref.ticker] = ref
-                    self.exchange.set_reference(ref.ticker, ref.price, ref.sigma, now, ref.state.value)
+                    if ref.ticker in self.exchange.books:      # perp-only markets have no spot book
+                        self.exchange.set_reference(ref.ticker, ref.price, ref.sigma, now, ref.state.value)
                     self.perps.update_oracle(ref.ticker, ref.price, ref.sigma, now, ref.state, source)
-            if not self.bots and self.refs:
-                self._make_bots({tk: r.price for tk, r in self.refs.items()})
+            spot_refs = {tk: r for tk, r in self.refs.items() if tk in self.tickers}
+            if not self.bots and spot_refs:
+                self._make_bots({tk: r.price for tk, r in spot_refs.items()})
             if not self.perp_bots and self.refs:
                 self._make_perp_bots({tk: r.price for tk, r in self.refs.items()})
-            for b in self.bots + self.perp_bots:
-                for tk, ref in self.refs.items():
-                    if tk not in b.limits and tk in self.tickers:
-                        b.add_ticker(tk, ref.price)
-                    if tk in b.limits:
-                        b.refresh(tk, ref, now)
+            for bots, tks in ((self.bots, self.tickers), (self.perp_bots, self.perp_tickers)):
+                for b in bots:
+                    for tk, ref in self.refs.items():
+                        if tk not in b.limits and tk in tks:
+                            b.add_ticker(tk, ref.price)
+                        if tk in b.limits:
+                            b.refresh(tk, ref, now)
             if self.demo is not None:
                 self.demo.step(now)
             self.perps.step(now)
@@ -275,6 +294,7 @@ class MarketService:
         with self.lock:
             self.exchange.save_state()
             self.perps.save_state()
+            self.last_close.save()
 
     # --- API ----------------------------------------------------------------------------------
 
@@ -289,6 +309,10 @@ class MarketService:
                     return 200, HtmlPage(CHART_PAGE.read_text(encoding="utf-8"))
                 if url.path.startswith("/chart/"):
                     return self._chart_get(url.path, q)
+                if url.path in ("/", "/markets", "/markets/"):
+                    return 200, HtmlPage(MARKETS_PAGE.read_text(encoding="utf-8"))
+                if url.path == "/api/markets":
+                    return 200, markets_view(self, now)
                 if url.path in ("/trade", "/trade/"):
                     return 200, HtmlPage(TRADE_PAGE.read_text(encoding="utf-8"))
                 if url.path == "/trade/candles":
@@ -389,24 +413,25 @@ class MarketService:
                           "headline": ((recs.get(tk) or {}).get("announcement") or {}).get("headline"),
                           "delayed_price": (recs.get(tk) or {}).get("delayed_price"),
                           "oracle_source": (recs.get(tk) or {}).get("oracle_source")}
-                         for tk in self.tickers]
+                         for tk in self.perp_tickers]
         tk = q.get("ticker")
-        if tk not in self.tickers:
-            return 404, {"error": "unknown ticker", "tickers": self.tickers}
+        if tk not in self.perp_tickers:
+            return 404, {"error": "unknown ticker", "tickers": self.perp_tickers}
         try:
             if path == "/chart/series":
                 return 200, self.chart.get(tk, float(q.get("since", 0)))
             if path == "/chart/trades":
-                return 200, (trades_json(self.exchange, tk, int(q.get("since_spot", 0)), kind="spot")
-                             + trades_json(self.perps, tk, int(q.get("since_perp", 0)), kind="perp"))
+                spot = trades_json(self.exchange, tk, int(q.get("since_spot", 0)), kind="spot") \
+                    if tk in self.exchange.books else []
+                return 200, (spot + trades_json(self.perps, tk, int(q.get("since_perp", 0)), kind="perp"))
         except ValueError:
             return 400, {"error": "since, since_spot and since_perp are numbers"}
         return 404, {"error": "chart endpoints: /chart/tickers, /chart/series, /chart/trades"}
 
     def _candles_get(self, q: dict) -> tuple[int, object]:
         tk = q.get("ticker")
-        if tk not in self.tickers:
-            return 404, {"error": "unknown ticker", "tickers": self.tickers}
+        if tk not in self.perp_tickers:
+            return 404, {"error": "unknown ticker", "tickers": self.perp_tickers}
         try:
             interval = int(q.get("interval", 60))
         except ValueError:

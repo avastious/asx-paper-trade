@@ -31,7 +31,7 @@ def test_chart_page_series_and_demo_trades(tmp_path):
     code, page = s.handle("GET", "/chart", now=t)
     assert code == 200 and isinstance(page, HtmlPage) and "<canvas" in page
     code, tks = s.handle("GET", "/chart/tickers", now=t)
-    assert [x["ticker"] for x in tks] == ["BHP.AX", "CBA.AX"]
+    assert [x["ticker"] for x in tks] == ["BHP.AX", "CBA.AX", "^AXJO"]   # + the ASX 200 perp (perps only)
     code, ser = s.handle("GET", "/chart/series?ticker=BHP.AX", now=t)
     assert code == 200 and len(ser) == 12
     last = ser[-1]

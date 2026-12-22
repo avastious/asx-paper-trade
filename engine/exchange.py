@@ -346,7 +346,7 @@ class Exchange:
                 units = to_units(float(price))
             except (TypeError, ValueError):
                 return self._reject("price_not_on_tick")
-            if not _units_on_tick(units):
+            if not _units_on_tick(units, ticker):
                 return self._reject("price_not_on_tick")
         if ticker not in self.refs:
             return self._reject("no_reference_price")
