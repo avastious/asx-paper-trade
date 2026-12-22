@@ -26,6 +26,10 @@ uses to widen its band and spreads and cap perp leverage. Kept in <out>/announce
 Daytime nowcast (live mode; --no-nowcast to skip): the free ASX price is ~20 minutes late, so
 in the continuous session the oracle carries it forward to now with live drivers (Hyperliquid
 Nikkei, KOSPI, copper; Yahoo ES=F and AUD/USD), source "asx_nowcast" (oracle/nowcast.py).
+Overnight and weekend drivers (live mode, config XYZ_OVERNIGHT_DRIVERS): Hyperliquid's 24/7
+trade.xyz perps (S&P 500, copper, gold, oil) replace the matching Yahoo futures in the overnight
+model: their mids are read every tick (one request, shared with the nowcast) and their hourly
+bars refreshed with the Yahoo drivers (cached in data/hl1h_*.csv). A failure falls back to Yahoo.
 """
 import argparse
 import json
@@ -41,11 +45,13 @@ import pandas as pd
 from config.live import (
     ASX_FREE_DELAY_MINUTES, DAILY_FETCH_MAX_PER_TICK, HISTORY_EVERY_MINUTES, HTTP_HOST, HTTP_PORT, LIVE_RIDGE_ALPHAS, LIVE_TICKERS,
     MARK_WINDOW_SECONDS, NOWCAST_YAHOO_EVERY_SECONDS, OPEN_SCHEDULE, SERVICE_TICK_SECONDS,
+    XYZ_HOURLY_FETCH_DAYS, XYZ_OVERNIGHT_DRIVERS,
 )
 from config.universe import LIVE_DRIVERS
 from ingest.live import IncrementalUpdater, YahooFetcher, daily_due, drivers_due, latest_final_session
 from ingest.announcements import AnnouncementWatcher
 from ingest.durable import read_json, write_json
+from ingest.hyperliquid import XYZ_DRIVERS, _post as _hl_post, fetch_hourly_xyz
 from oracle.nowcast import Nowcaster, fetch_live_drivers, fit_inputs
 from ingest.yahoo import DATA_DIR
 from oracle.engine import FairPrice, FairPriceEngine
@@ -94,6 +100,19 @@ def previous_nowcasts(path: Path) -> dict[str, tuple[float, pd.Timestamp]]:
         return {}
 
 
+class XyzSource:
+    """Network access to Hyperliquid's free, keyless trade.xyz data (read only)."""
+
+    def __init__(self, data_dir: Path = DATA_DIR, days: int = XYZ_HOURLY_FETCH_DAYS):
+        self.data_dir, self.days = Path(data_dir), days
+
+    def hourly(self, coin: str, now) -> pd.DataFrame:
+        return fetch_hourly_xyz(coin, now=now, days=self.days, data_dir=self.data_dir)
+
+    def mids(self) -> dict:
+        return _hl_post({"type": "allMids", "dex": "xyz"})
+
+
 class Publisher:
     def __init__(
         self,
@@ -109,6 +128,7 @@ class Publisher:
         drivers=LIVE_DRIVERS,
         announcements=None,
         nowcast: bool = False,
+        xyz_source=None,
     ):
         self.out_dir = Path(out_dir)
         self.engine = FairPriceEngine(data, tickers, alphas, schedule, model_dir=self.out_dir / "models")
@@ -134,6 +154,10 @@ class Publisher:
         self.last_published: dict[str, float] = {}
         self.marks_done: set[tuple] = set()      # (ticker, target session, mark) already labelled
         self._last_yahoo_drivers = None
+        self.xyz_source = xyz_source           # XyzSource (live) or None
+        self._mids: dict | None = None         # this tick's xyz mids
+        self.xyz_status = {"enabled": xyz_source is not None, "coins": XYZ_DRIVERS, "last_mids_ok": None,
+                           "last_hourly_ok": None, "error": None, "error_at": None}
         self.last_state: dict[str, str] = {}
         self.last_history_at: pd.Timestamp | None = None
 
@@ -177,6 +201,13 @@ class Publisher:
                 except Exception as err:  # noqa: BLE001 - any Yahoo failure keeps the last good data
                     errors += 1
                     self._record_error(now, err, name, "driver")
+            if self.xyz_source is not None:
+                for coin in XYZ_DRIVERS.values():
+                    try:
+                        self.data.xyz[coin] = self.xyz_source.hourly(coin, now)
+                        self.xyz_status["last_hourly_ok"] = _iso(now)
+                    except Exception as err:  # noqa: BLE001 - keep the cached bars; mids or Yahoo cover
+                        self._xyz_error(now, f"hourly {coin}", err)
         if not self._daily_queue and daily_due(now, self._last_daily_fetch, self._have_latest_final(now),
                                                self.engine.schedule):
             self._last_daily_fetch = now
@@ -238,12 +269,27 @@ class Publisher:
         yahoo = (self._last_yahoo_drivers is None
                  or now - self._last_yahoo_drivers >= pd.Timedelta(seconds=NOWCAST_YAHOO_EVERY_SECONDS))
         try:
-            nc.observe_drivers(fetch_live_drivers(now, yahoo=yahoo))
+            nc.observe_drivers(fetch_live_drivers(now, yahoo=yahoo, mids=self._mids))
             if yahoo:
                 self._last_yahoo_drivers = now
             st["last_driver_sample"] = _iso(now)
         except Exception as err:  # noqa: BLE001 - stale drivers: predict() falls back
             st["error"] = f"drivers: {type(err).__name__}: {err}"[:200]
+
+    def _xyz_mids(self, now) -> None:
+        """Live xyz mids every tick, stamped now, for the overnight model (and shared with the nowcast)."""
+        try:
+            self._mids = self.xyz_source.mids()
+            self.data.add_xyz_mids({c: self._mids[c] for c in XYZ_DRIVERS.values() if c in self._mids}, now)
+            self.xyz_status["last_mids_ok"] = _iso(now)
+        except Exception as err:  # noqa: BLE001 - stale xyz falls back to Yahoo in the model
+            self._mids = None
+            self._xyz_error(now, "mids", err)
+
+    def _xyz_error(self, now, what: str, err: Exception) -> None:
+        # Kept out of feed.failures: the model falls back to Yahoo, so the market need not degrade.
+        self.xyz_status["error"] = f"{what}: {type(err).__name__}: {err}"[:200]
+        self.xyz_status["error_at"] = _iso(now)
 
     def _halted(self) -> set[str]:
         path = self.out_dir / "halted.json"
@@ -258,6 +304,9 @@ class Publisher:
         now = to_utc(now)
         if self.updater is not None:
             self._fetch(now)
+        self._mids = None
+        if self.xyz_source is not None:
+            self._xyz_mids(now)
         if self.engine.nowcaster is not None and self.updater is not None:
             self._nowcast_step(now)
         halted = self._halted()
@@ -300,6 +349,7 @@ class Publisher:
             "asx_daytime_prices": f"delayed about {ASX_FREE_DELAY_MINUTES} minutes (free Yahoo data)",
             "feed": self.feed,
             "nowcast": self.nowcast_status,
+            "xyz_drivers": self.xyz_status,
             "announcements": None if self.announcements is None else {
                 **self.announcements.status, "active": len(self.ann_active),
                 "halted": sorted(t for t in self.engine.halted)},
@@ -437,7 +487,8 @@ def main() -> None:
         [t for t in LIVE_TICKERS if not t.startswith("^")], store=Path(out_dir) / "announcements")
     pub = Publisher(MarketData.from_cache(), out_dir=out_dir, schedule=args.schedule,
                     fetcher=None if offline else YahooFetcher(), announcements=watcher,
-                    nowcast=not (offline or args.no_nowcast))
+                    nowcast=not (offline or args.no_nowcast),
+                    xyz_source=None if (offline or not XYZ_OVERNIGHT_DRIVERS) else XyzSource())
     if args.once:
         now = to_utc(pd.Timestamp(args.at)) if args.at else pd.Timestamp.now(tz="UTC")
         results = pub.tick(now)

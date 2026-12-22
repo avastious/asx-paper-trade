@@ -5,7 +5,8 @@ uses prices whose event time is strictly before `now`:
   - hourly bar: its close_time (start + 1h, capped at the 16:00 New York close for US listings);
   - daily bar of session d: its close at the official-close anchor of d (16:10, or 14:10 on
     early-close days), its open at the start of continuous trading on d;
-  - live quote: its as_of time (fetch time minus the free-feed delay).
+  - live quote: its as_of time (fetch time minus the free-feed delay);
+  - xyz perp (Hyperliquid, 24/7): an hourly bar's close_time, a live mid's sample time.
 Dividends and splits are announced in advance, so the amount for an ex-date may be
 used before that day's prices exist (CLAUDE.md rule).
 
@@ -18,8 +19,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from config.live import LIVE_TICKERS
+from config.live import LIVE_TICKERS, XYZ_LIVE_KEEP_MINUTES, XYZ_OVERNIGHT_DRIVERS
 from config.universe import DAILY_PERIOD, HOURLY_PERIOD, LIVE_DRIVERS
+from ingest.hyperliquid import XYZ_DRIVERS, fetch_hourly_xyz
 from ingest.yahoo import DATA_DIR, fetch_daily, fetch_hourly
 from session.state import session_times, to_utc
 
@@ -37,11 +39,31 @@ class Quote:
     fetched_at: pd.Timestamp  # UTC
 
 
+def _empty_live() -> pd.DataFrame:
+    return pd.DataFrame({"close": pd.Series(dtype=float),
+                         "close_time": pd.Series(dtype="datetime64[ns, UTC]")})
+
+
+def load_xyz_cache(coins=None, data_dir: Path = DATA_DIR) -> dict[str, pd.DataFrame]:
+    """Cached hourly xyz bars for the overnight drivers; coins without a cache are left out."""
+    out = {}
+    for coin in (coins if coins is not None else XYZ_DRIVERS.values()):
+        try:
+            out[coin] = fetch_hourly_xyz(coin, offline=True, data_dir=data_dir)
+        except FileNotFoundError:
+            pass
+    return out
+
+
 class MarketData:
     def __init__(self, daily: dict[str, pd.DataFrame], hourly: dict[str, pd.DataFrame],
-                 actions: pd.DataFrame | None = None):
+                 actions: pd.DataFrame | None = None, xyz: dict[str, pd.DataFrame] | None = None,
+                 xyz_live: dict[str, pd.DataFrame] | None = None):
         self.daily = daily
         self.hourly = hourly
+        # Hyperliquid xyz perps: hourly bars (close, close_time) and live mid samples (close, close_time).
+        self.xyz = dict(xyz or {})
+        self.xyz_live = dict(xyz_live or {})
         # Manual corporate actions: ticker, ex_date, dividend, split_ratio (overrides the cache).
         self.actions = actions if actions is not None else pd.DataFrame(
             columns=["ticker", "ex_date", "dividend", "split_ratio"])
@@ -50,11 +72,34 @@ class MarketData:
     def from_cache(cls, tickers=LIVE_TICKERS, drivers=LIVE_DRIVERS, actions_file: Path = CORPORATE_ACTIONS_FILE):
         daily = {t: fetch_daily(t, DAILY_PERIOD, offline=True) for t in tickers}
         hourly = {d: fetch_hourly(d, HOURLY_PERIOD, offline=True) for d in drivers}
-        return cls(daily, hourly, load_actions(actions_file))
+        xyz = load_xyz_cache() if XYZ_OVERNIGHT_DRIVERS else {}
+        return cls(daily, hourly, load_actions(actions_file), xyz)
 
     def copy(self) -> "MarketData":
         return MarketData({k: v.copy() for k, v in self.daily.items()},
-                          {k: v.copy() for k, v in self.hourly.items()}, self.actions.copy())
+                          {k: v.copy() for k, v in self.hourly.items()}, self.actions.copy(),
+                          {k: v.copy() for k, v in self.xyz.items()},
+                          {k: v.copy() for k, v in self.xyz_live.items()})
+
+    def without_xyz(self) -> "MarketData":
+        """Same data with the xyz perps removed (the Yahoo-only model, as in Phase 0/1)."""
+        return MarketData(self.daily, self.hourly, self.actions)
+
+    def add_xyz_mids(self, mids: dict[str, float], at, keep_minutes: float = XYZ_LIVE_KEEP_MINUTES) -> None:
+        """Record live xyz mids sampled at `at` (UTC); keeps the last `keep_minutes` of samples."""
+        at = to_utc(at)
+        cutoff = at - pd.Timedelta(minutes=keep_minutes)
+        for coin, price in mids.items():
+            try:
+                price = float(price)
+            except (TypeError, ValueError):
+                continue
+            if not price > 0:
+                continue
+            old = self.xyz_live.get(coin, _empty_live())
+            row = pd.DataFrame({"close": [price], "close_time": pd.DatetimeIndex([at])})
+            new = pd.concat([old[old["close_time"] >= cutoff], row], ignore_index=True)
+            self.xyz_live[coin] = new.sort_values("close_time", kind="stable").reset_index(drop=True)
 
     # --- visibility ---------------------------------------------------------------
 
@@ -67,7 +112,9 @@ class MarketData:
         now = to_utc(now)
         daily = {tk: bars[self._anchors(tk, bars) < now] for tk, bars in self.daily.items()}
         hourly = {name: bars[bars["close_time"] < now] for name, bars in self.hourly.items()}
-        return MarketData(daily, hourly, self.actions)
+        xyz = {name: bars[bars["close_time"] < now] for name, bars in self.xyz.items()}
+        live = {name: s[s["close_time"] < now] for name, s in self.xyz_live.items()}
+        return MarketData(daily, hourly, self.actions, xyz, live)
 
     def final_close(self, ticker: str, day: date, now) -> float | None:
         bars = self.daily.get(ticker)

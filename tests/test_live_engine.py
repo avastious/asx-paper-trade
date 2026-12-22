@@ -101,7 +101,7 @@ def test_replay_reproduces_phase0_at_the_marks(data):
     p0 = p0[(p0["method"] == "model") & p0["stock"].isin(TICKERS)]
     p0["session_date"] = p0["session_date"].dt.date
     p0 = p0.set_index(["session_date", "stock", "snapshot"])
-    engine = make_engine(data)
+    engine = make_engine(data.without_xyz())     # Phase 0 is the Yahoo-only model
     # BHP ex-dividend Thursday (AEST); summer Tuesday; mismatched-DST Tuesday; a Monday.
     days = [date(2026, 9, 3), date(2026, 12, 15), date(2026, 10, 20), date(2026, 11, 30)]
     checked = 0
@@ -132,7 +132,7 @@ def _perturb_after(data, now):
     """Copy of `data` with every price that becomes known at or after `now` scrambled."""
     rng = np.random.default_rng(7)
     out = data.copy()
-    for name, bars in out.hourly.items():
+    for name, bars in [*out.hourly.items(), *out.xyz.items(), *out.xyz_live.items()]:
         late = bars["close_time"] >= now
         bars.loc[late, "close"] = bars.loc[late, "close"] * np.exp(rng.normal(0, 0.05, late.sum()))
     for tk, bars in out.daily.items():
@@ -171,11 +171,16 @@ def test_no_lookahead(data, now):
 
 
 @needs_cache
-def test_perturbing_the_past_does_change_the_price(data):
+@pytest.mark.parametrize("xyz", [False, True])
+def test_perturbing_the_past_does_change_the_price(data, xyz):
+    """The US index driver is ES=F on Yahoo, or the xyz:SP500 perp where its history is cached."""
     instant = syd("2026-11-25", "08:01")
-    base = make_engine(data, alphas=(10.0,)).compute(instant)
-    past = data.copy()
-    es = past.hourly["ES=F"]
+    src = data if xyz else data.without_xyz()
+    if xyz and "xyz:SP500" not in src.xyz:
+        pytest.skip("needs the cached xyz:SP500 hourly bars")
+    base = make_engine(src, alphas=(10.0,)).compute(instant)
+    past = src.copy()
+    es = past.xyz["xyz:SP500"] if xyz else past.hourly["ES=F"]
     recent = (es["close_time"] < instant) & (es["close_time"] >= instant - pd.Timedelta(hours=3))
     es.loc[recent, "close"] *= 1.02
     moved = make_engine(past, alphas=(10.0,)).compute(instant)
@@ -207,7 +212,10 @@ def test_oracle_source_by_state(data):
     assert over.anchor_close == pytest.approx(data.daily["CBA.AX"].loc[date(2026, 11, 25), "close"])
     assert not over.anchor_provisional
     assert over.band_lo < over.fair_price < over.band_hi
-    assert set(over.drivers_asof) >= {"ES=F", "AUDUSD=X", "HG=F", "GC=F", "CL=F"}
+    from ingest.hyperliquid import XYZ_DRIVERS
+    assert "AUDUSD=X" in over.drivers_asof
+    for name, coin in XYZ_DRIVERS.items():      # each driver from Yahoo or its xyz perp, not both
+        assert (name in over.drivers_asof) != (coin in over.drivers_asof)
 
     halted = make_engine(data, alphas=(10.0,), halted={"CBA.AX"}, frozen={"CBA.AX": 123.0})
     h = halted.compute(syd("2026-11-25", "20:00"))["CBA.AX"]
@@ -228,9 +236,45 @@ def test_provisional_anchor_from_quote_when_close_not_in_yet(data):
 
 
 @needs_cache
-def test_weekend_price_stops_moving_after_us_close(data):
-    engine = make_engine(data, alphas=(10.0,))
+def test_weekend_price_stops_moving_after_us_close_without_xyz(data):
+    engine = make_engine(data.without_xyz(), alphas=(10.0,))
     sat = engine.compute(syd("2026-11-28", "12:00"))["BHP.AX"]
     sun = engine.compute(syd("2026-11-29", "20:00"))["BHP.AX"]
     assert sat.state is SessionState.WEEKEND_HOLIDAY and sat.target_session == date(2026, 11, 30)
     assert sat.fair_price == pytest.approx(sun.fair_price)
+
+
+@needs_cache
+def test_weekend_price_moves_with_the_xyz_perps(data):
+    """At the weekend Yahoo is shut; the fair price follows the 24/7 xyz perps' weekend moves."""
+    if not {"xyz:SP500", "xyz:COPPER", "xyz:GOLD", "xyz:CL"} <= set(data.xyz):
+        pytest.skip("needs the cached xyz hourly bars")
+    engine = make_engine(data, alphas=(10.0,))
+    sat = engine.compute(syd("2026-11-28", "12:00"))["BHP.AX"]
+    sun = engine.compute(syd("2026-11-29", "20:00"))["BHP.AX"]
+    assert sat.state is SessionState.WEEKEND_HOLIDAY and sat.target_session == date(2026, 11, 30)
+    assert sun.fair_price != pytest.approx(sat.fair_price, rel=1e-9)
+    assert {"xyz:SP500", "xyz:COPPER", "xyz:GOLD", "xyz:CL"} <= set(sun.drivers_asof)
+    assert "ES=F" not in sun.drivers_asof and not any(sun.stale.values())
+    assert sun.band_lo < sun.fair_price < sun.band_hi
+
+
+@needs_cache
+def test_index_gets_a_real_overnight_model_and_member_dividends(data, monkeypatch):
+    """^AXJO's Yahoo open is the previous close; with the open rebuilt from its members the
+    index model predicts real overnight moves with a real band, and members going ex-dividend
+    take index points off its adjusted close (BHP ex-dividend 3 Sep 2026)."""
+    import fairvalue.live as live
+    from oracle.engine import FairPriceEngine
+
+    tickers = ["BHP.AX", "CBA.AX", "TLS.AX", "^AXJO"]
+    at = syd("2026-09-03", "08:01")
+    ix = FairPriceEngine(data, tickers=tickers, alphas=(10.0,)).compute(at)["^AXJO"]
+    width = np.log(ix.band_hi / ix.band_lo)
+    assert width > 0.003 and abs(ix.r_hat) > 1e-4
+    assert ix.dividend > 0 and ix.dividend_source.startswith("members")
+    assert ix.anchor_close_adj == pytest.approx(ix.anchor_close - ix.dividend)
+
+    monkeypatch.setattr(live, "INDEX_OPEN_FROM_MEMBERS", False)
+    old = FairPriceEngine(data, tickers=tickers, alphas=(10.0,)).compute(at)["^AXJO"]
+    assert np.log(old.band_hi / old.band_lo) < width / 3          # the degenerate Yahoo-open model

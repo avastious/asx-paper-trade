@@ -179,6 +179,8 @@ def test_fetch_failure_keeps_last_good_value_and_flags_it(cache_data, tmp_path):
     cut = syd("2026-12-15", "03:00")
     for name in data.hourly:
         data.hourly[name] = data.hourly[name][data.hourly[name]["close_time"] < cut]
+    for name in data.xyz:                                  # the xyz perps went quiet too
+        data.xyz[name] = data.xyz[name][data.xyz[name]["close_time"] < cut]
     from config.universe import RIDGE_ALPHAS
     from oracle.service import Publisher
 
@@ -235,3 +237,45 @@ def test_http_endpoint_serves_latest(cache_data, tmp_path):
             assert "feed" in json.loads(r.read())
     finally:
         server.shutdown()
+
+
+class FakeXyz:
+    def __init__(self, mids=None, fail=False):
+        self._mids, self.fail = mids or {}, fail
+
+    def hourly(self, coin, now):
+        raise ConnectionError("hl hiccup")
+
+    def mids(self):
+        if self.fail:
+            raise ConnectionError("hl hiccup")
+        return self._mids
+
+
+@needs_cache
+def test_weekend_tick_uses_live_xyz_mids_and_xyz_failures_do_not_degrade_the_feed(cache_data, tmp_path):
+    from config.universe import RIDGE_ALPHAS
+    from oracle.service import Publisher
+
+    now = syd("2026-11-29", "20:00")                       # Sunday evening
+    base = cache_data.copy()
+    sp = base.xyz.get("xyz:SP500")
+    if sp is None:
+        pytest.skip("needs the cached xyz hourly bars")
+    last = float(sp[sp["close_time"] < now]["close"].iloc[-1])
+
+    def run(xyz, sub):
+        pub = Publisher(base.copy(), out_dir=tmp_path / sub, tickers=["BHP.AX"], alphas=RIDGE_ALPHAS,
+                        fetcher=FakeFetcher(fail=True), cache_dir=tmp_path / "cache", xyz_source=xyz)
+        pub.tick(now)                                      # mids stamped `now` are seen from the next tick
+        fp = pub.tick(now + pd.Timedelta(seconds=5))["BHP.AX"]
+        return pub, fp
+
+    pub0, flat = run(FakeXyz({"xyz:SP500": str(last)}), "a")
+    pub1, up = run(FakeXyz({"xyz:SP500": str(last * 1.02)}), "b")
+    assert up.fair_price > flat.fair_price                 # a 2% weekend rally lifts the fair price
+    assert up.drivers_asof["xyz:SP500"] == now
+    pub2, _ = run(FakeXyz(fail=True), "c")
+    latest = json.loads((tmp_path / "c" / "latest.json").read_text(encoding="utf-8"))
+    assert latest["xyz_drivers"]["error"].startswith("mids")
+    assert not any(f.get("kind") == "xyz" for f in latest["feed"]["failures"].values())

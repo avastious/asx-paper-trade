@@ -166,3 +166,21 @@ NOWCAST_CV_SPLITS = 5
 # Yahoo (10 minutes late) until enough xyz:SP500 history is cached.
 NOWCAST_DRIVERS = {"es": ("yahoo", "ES=F", 10), "jp": ("hl", "xyz:JP225", 0), "kr": ("hl", "xyz:KR200", 0),
                    "cu": ("hl", "xyz:COPPER", 0), "aud": ("yahoo", "AUDUSD=X", 0)}
+
+
+# ---------------------------------------------------------------------------
+# Overnight and weekend drivers from Hyperliquid's 24/7 trade.xyz perps (2026-12-22,
+# workstream A; backtest backtest/xyz.py, notes reports/accuracy_xyz.md).
+# The overnight model keeps its Yahoo-trained coefficients; at evaluation time the return of
+# ES=F, HG=F, GC=F and CL=F since the anchor is replaced by the matching xyz perp's return
+# (ingest.hyperliquid.XYZ_DRIVERS): live (mids every tick), free of futures roll jumps and
+# trading through weekends, the daily futures break and US holidays. A driver whose xyz price
+# is missing or older than XYZ_STALE_AFTER_MINUTES falls back to its Yahoo return.
+# ---------------------------------------------------------------------------
+XYZ_OVERNIGHT_DRIVERS = True
+XYZ_STALE_AFTER_MINUTES = 90
+XYZ_LIVE_KEEP_MINUTES = 120        # live mid samples kept in memory (hourly bars cover the rest)
+XYZ_HOURLY_FETCH_DAYS = 3          # each hourly refresh re-reads this much history (cache keeps the rest)
+# The ^AXJO model's open target is rebuilt from the live members' opens (fairvalue/index.py):
+# Yahoo's ^AXJO "open" is the previous close, which taught the index model "no overnight move".
+INDEX_OPEN_FROM_MEMBERS = True

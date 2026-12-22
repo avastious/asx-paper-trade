@@ -35,14 +35,16 @@ import numpy as np
 import pandas as pd
 
 from backtest.dataset import build_stock_frame, feature_columns
-from config.live import MODEL_BLEND_MINUTES
+from config.live import INDEX_OPEN_FROM_MEMBERS, MODEL_BLEND_MINUTES, XYZ_STALE_AFTER_MINUTES
 from config.universe import (
-    AUDUSD, BAND_GROUPS, BAND_LOOKBACK_DAYS, BAND_MIN_GROUP, BAND_MIN_STOCK, BAND_QUANTILES,
+    ASX_INDEX, AUDUSD, BAND_GROUPS, BAND_LOOKBACK_DAYS, BAND_MIN_GROUP, BAND_MIN_STOCK, BAND_QUANTILES,
     COMMON_DRIVERS, RIDGE_CV_SPLITS, SNAPSHOTS, TRAIN_WINDOW_DAYS, US_LISTINGS,
 )
 from fairvalue.bands import calibrate_bands
 from fairvalue.features import in_aud_terms
+from fairvalue.index import index_weights, synthetic_index_daily
 from fairvalue.model import ridge_cv_fitter, ridge_path, rolling_predictions, select_alpha_walk_forward
+from ingest.hyperliquid import XYZ_DRIVERS
 from session.calendar import build_calendar
 from session.state import prev_trading_day, to_utc, trading_days
 
@@ -132,11 +134,43 @@ def band_offsets_at(now, anchor, marks: dict[str, pd.Timestamp], offsets: dict[s
     return tuple(float(v) for v in offsets[labels[-1]])
 
 
-def live_features(hourly: dict[str, pd.DataFrame], anchor, at, us_listing: str | None):
+def xyz_level_before(bars: pd.DataFrame | None, live: pd.DataFrame | None, at) -> tuple[float, pd.Timestamp | None]:
+    """Latest xyz price strictly before `at`: the later of the last closed hourly bar and the last
+    live mid sample (the mid on a tie). (nan, None) if neither."""
+    best, when = np.nan, None
+    for src in (bars, live):
+        if src is None or not len(src):
+            continue
+        t = last_close_time_before(src, at)
+        if t is not None and (when is None or t >= when):
+            best, when = float(level_before(src, at)[0]), t
+    return best, when
+
+
+def live_features(hourly: dict[str, pd.DataFrame], anchor, at, us_listing: str | None,
+                  xyz: dict[str, pd.DataFrame] | None = None, xyz_live: dict[str, pd.DataFrame] | None = None,
+                  xyz_stale_minutes: float = XYZ_STALE_AFTER_MINUTES):
     """Driver log returns from the anchor (bars closed at or before it) to `at` (bars closed
-    strictly before it), in the Phase 0 feature order; plus each driver's as-of close time."""
+    strictly before it), in the Phase 0 feature order; plus each driver's as-of close time.
+
+    With `xyz` (Hyperliquid perp hourly bars, plus optional live mid samples), each Yahoo driver
+    in XYZ_DRIVERS takes its xyz perp's return instead: anchor level from the hourly bar closed
+    at or before the anchor (the backtest rule), current level from the latest bar or mid before
+    `at`. If either is missing, or the current one is older than `xyz_stale_minutes`, the
+    driver keeps its Yahoo return. as-of entries name the source used (e.g. "xyz:SP500").
+    """
     feats, asof = {}, {}
+    at_utc = to_utc(at)
     for name in COMMON_DRIVERS:
+        coin = XYZ_DRIVERS.get(name)
+        if xyz and coin in xyz:
+            x_anchor = level_at_or_before(xyz[coin], anchor) if len(xyz[coin]) else np.nan
+            x_now, x_when = xyz_level_before(xyz[coin], (xyz_live or {}).get(coin), at)
+            fresh = x_when is not None and at_utc - x_when <= pd.Timedelta(minutes=xyz_stale_minutes)
+            if fresh and np.isfinite(x_anchor) and np.isfinite(x_now) and x_anchor > 0 and x_now > 0:
+                feats[f"{FEATURE_PREFIX}{name}"] = float(np.log(x_now / x_anchor))
+                asof[coin] = x_when
+                continue
         bars = hourly[name]
         feats[f"{FEATURE_PREFIX}{name}"] = float(np.log(level_before(bars, at)[0] / level_at_or_before(bars, anchor)))
         asof[name] = last_close_time_before(bars, at)
@@ -228,6 +262,11 @@ def refit(
     prediction for day d uses only data before d, so it never changes.
     """
     prev = prev_trading_day(target)
+    if INDEX_OPEN_FROM_MEMBERS and ASX_INDEX in tickers and ASX_INDEX in daily:
+        # Yahoo's ^AXJO open is the previous close: rebuild it from the members' opens (fairvalue/index.py)
+        weights = index_weights([t for t in tickers if t != ASX_INDEX])
+        if weights:
+            daily = {**daily, ASX_INDEX: synthetic_index_daily(daily[ASX_INDEX], daily, weights)}
     first = min(df.index.min() for tk, df in daily.items() if tk in tickers and len(df))
     days = trading_days(first, prev)
     cal = build_calendar(days)

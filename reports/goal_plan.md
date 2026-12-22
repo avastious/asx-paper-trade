@@ -59,3 +59,8 @@ which need a card for sign-up.
 
 - 2026-12-22: goal recorded; Windows auto-start as a stopgap; plan written; workstreams A,
   B and C started in parallel.
+- 2026-12-22 (A, accuracy): xyz perps (S&P 500, copper, gold, oil) adopted as the overnight and
+  weekend drivers in place of the Yahoo futures; out of sample (29 May to 22 Dec 2026) they beat
+  the current model at every snapshot, overall and after weekends (top 50, 07:00 Monday MAE 70.7
+  -> 70.1 bps, RMSE 104.7 -> 102.9), small but consistent. ^AXJO's open target is now rebuilt
+  from its members (Yahoo's index open is the previous close). Details: `reports/accuracy_xyz.md`.

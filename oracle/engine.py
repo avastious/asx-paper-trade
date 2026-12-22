@@ -14,6 +14,10 @@ The oracle source follows the session state (session/state.py):
 Fair price F = C_adj * exp(r_hat), where C_adj is the previous session's official
 close adjusted for a dividend / split effective on the target session, and r_hat
 the snapshot model (fairvalue/live.py) applied to driver returns since the anchor.
+Overnight and at weekends the US index, copper, gold and oil returns come from
+Hyperliquid's 24/7 trade.xyz perps where fresh (config XYZ_OVERNIGHT_DRIVERS), else
+from Yahoo. For ^AXJO the "dividend" is the index points its members' dividends going
+ex on the target session take off the price index (fairvalue/index.py).
 Everything is evaluated from data whose event time is strictly before the
 evaluation instant (oracle/marketdata.py), so a cache replay behaves as live.
 """
@@ -29,8 +33,9 @@ from config.live import (
     DRIVER_STALE_AFTER_MINUTES, FUTURES_DAILY_BREAK, LIVE_RIDGE_ALPHAS, LIVE_TICKERS, NEW_YORK_TZ, NOWCAST_HOLD_MAX_MINUTES,
     OPEN_SCHEDULE, QUOTE_STALE_AFTER_MINUTES, US_EQUITY_CLOSE, US_EQUITY_OPEN,
 )
-from config.universe import US_LISTINGS
+from config.universe import ASX_INDEX, US_LISTINGS
 from fairvalue.adjustments import adjusted_previous_close
+from fairvalue.index import index_dividend_points, index_weights
 from fairvalue.live import (
     ModelSet, band_offsets_at, blended_prediction, live_features, model_label_at, model_weights_at, refit,
 )
@@ -93,6 +98,8 @@ class FairPrice:
 
 def market_should_be_open(driver: str, ts: pd.Timestamp) -> bool:
     """Rough trading hours of a driver at UTC instant `ts` (New York clock via zoneinfo)."""
+    if driver.startswith("xyz:"):      # Hyperliquid trade.xyz perps trade 24/7
+        return True
     ny = to_utc(ts).tz_convert(NEW_YORK_TZ)
     wd, t = ny.weekday(), ny.time()
     if driver in US_EQUITY_DRIVERS:
@@ -176,7 +183,10 @@ class FairPriceEngine:
         if close is None:
             fp.flags.append("no_anchor_close")
             return
-        div, split, source = self.data.corporate_action(tk, target)
+        if tk == ASX_INDEX:
+            div, split, source = self._index_dividend(target, prev, close, at)
+        else:
+            div, split, source = self.data.corporate_action(tk, target)
         fp.dividend, fp.split_ratio, fp.dividend_source = div, split, source
         fp.anchor_close = close
         fp.anchor_close_adj = adjusted_previous_close(close, div, split)
@@ -187,7 +197,8 @@ class FairPriceEngine:
         marks = live_mark_instants(target, prev)
         label = model_label_at(at, marks)
         model = models[label]
-        feats, asof = live_features(self.data.hourly, anchor_time, at, US_LISTINGS.get(tk))
+        feats, asof = live_features(self.data.hourly, anchor_time, at, US_LISTINGS.get(tk),
+                                    xyz=self.data.xyz, xyz_live=self.data.xyz_live)
         bad = [k for k, v in feats.items() if not np.isfinite(v)]
         if bad:
             fp.flags.append("missing_driver_data:" + ",".join(bad))
@@ -207,6 +218,20 @@ class FairPriceEngine:
         fp.stale = {name: driver_stale(name, ts, fp.now) for name, ts in asof.items()}
         if any(fp.stale.values()):
             fp.flags.append("stale_drivers:" + ",".join(k for k, v in fp.stale.items() if v))
+
+    def _index_dividend(self, target: date, prev: date, index_close: float, at) -> tuple[float, float, str]:
+        """Index points the members' dividends going ex on `target` take off ^AXJO at the open
+        (the price index drops by them; the model predicts the dividend-adjusted move)."""
+        weights = index_weights([t for t in self.tickers if t != ASX_INDEX])
+        actions, sources = {}, set()
+        for tk, w in weights.items():
+            div, _, src = self.data.corporate_action(tk, target)
+            close = self.data.final_close(tk, prev, at)
+            if div > 0 and close:
+                actions[tk] = (div, close)
+                sources.add(src)
+        points = index_dividend_points(index_close, actions, weights)
+        return points, 1.0, ("members_" + "_".join(sorted(sources))) if actions else "none"
 
     def _nowcast_fitting(self, day: date) -> bool:
         return self.nowcaster is not None and self.nowcaster.fitted_for != day
