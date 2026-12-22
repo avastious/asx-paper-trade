@@ -38,7 +38,7 @@ from pathlib import Path
 import pandas as pd
 
 from config.market import LEARNING_HALFLIFE_MINUTES, PRICE_BAND_MIN_BPS, PRICE_BAND_SIGMAS
-from engine.ticks import _units_on_tick, from_units, to_units
+from engine.ticks import _units_on_tick, contract_divisor, from_units, to_units
 from ingest.durable import read_json, write_json
 from session.state import SYDNEY, to_utc
 
@@ -48,6 +48,14 @@ KINDS = ("user", "bot")
 USER_FLOW_KINDS = ("user", "margin")   # whose fills count as user flow for the bots' learning signal
 UNITS_PER_DOLLAR = 1000
 RECENT_CLOSED = 20_000
+
+
+def cash_units_of(ticker: str, units: int, qty: int) -> int:
+    """Exact cash (units of $0.001) for `qty` contracts at a price of `units`."""
+    cash, rest = divmod(units * qty, contract_divisor(ticker))
+    if rest:
+        raise ValueError(f"{qty} {ticker} at {units} units is not a whole number of cash units")
+    return cash
 
 
 @dataclass
@@ -99,8 +107,14 @@ class Trade:
     aggressor: str                # side of the incoming order
     ts: pd.Timestamp
 
+    @property
+    def notional(self) -> float:
+        """Traded value in A$ (qty is contracts)."""
+        return self.price * self.qty / contract_divisor(self.ticker)
+
     def to_dict(self) -> dict:
-        return {"id": self.id, "ticker": self.ticker, "price": self.price, "qty": self.qty, "buyer": self.buyer,
+        return {"id": self.id, "ticker": self.ticker, "price": self.price, "qty": self.qty,
+                "notional": self.notional, "buyer": self.buyer,
                 "seller": self.seller, "buy_order": self.buy_order, "sell_order": self.sell_order,
                 "aggressor": self.aggressor, "ts": self.ts.isoformat()}
 
@@ -204,7 +218,7 @@ class Exchange:
                     yield o
 
     def _available_cash_units(self, acct: Account) -> int:
-        reserved = sum(o.remaining * o.price_units for o in self._open_of(acct.id, side="buy"))
+        reserved = sum(cash_units_of(o.ticker, o.price_units, o.remaining) for o in self._open_of(acct.id, side="buy"))
         return acct.cash_units - reserved
 
     def _available_shares(self, acct: Account, ticker: str) -> int:
@@ -315,7 +329,7 @@ class Exchange:
                 if o.account == account_id:
                     continue
                 f = min(left, o.remaining)
-                cost += f * p
+                cost += cash_units_of(ticker, p, f)
                 left -= f
                 if left <= 0:
                     break
@@ -380,7 +394,7 @@ class Exchange:
         account_id = acct.id
         if acct.kind == "user":
             if side == "buy":
-                need = units * qty if units is not None else self._sweep_cost_units(account_id, ticker, side, qty)
+                need = cash_units_of(ticker, units, qty) if units is not None else self._sweep_cost_units(account_id, ticker, side, qty)
                 if need > self._available_cash_units(acct):
                     return "insufficient_cash"
             elif qty > self._available_shares(acct, ticker):
@@ -434,8 +448,9 @@ class Exchange:
 
     def _settle(self, buyer: str, seller: str, ticker: str, units: int, qty: int, taker: str | None = None) -> None:
         b, s = self.accounts[buyer], self.accounts[seller]
-        b.cash_units -= units * qty
-        s.cash_units += units * qty
+        cash = cash_units_of(ticker, units, qty)
+        b.cash_units -= cash
+        s.cash_units += cash
         b.positions[ticker] = b.positions.get(ticker, 0) + qty
         s.positions[ticker] = s.positions.get(ticker, 0) - qty
 
@@ -476,7 +491,7 @@ class Exchange:
 
     def _record_trade(self, tr: Trade) -> None:
         self._trades.append(tr)
-        signed = (tr.price * tr.qty) * ((self.accounts[tr.buyer].kind in USER_FLOW_KINDS)
+        signed = tr.notional * ((self.accounts[tr.buyer].kind in USER_FLOW_KINDS)
                                         - (self.accounts[tr.seller].kind in USER_FLOW_KINDS))
         if signed:
             self._flow[tr.ticker] = (self.user_flow(tr.ticker, tr.ts) + signed, tr.ts)
@@ -490,6 +505,7 @@ class Exchange:
 
     def state_dict(self) -> dict:
         return {
+            "contract_divisors": {tk: contract_divisor(tk) for tk in self.tickers if contract_divisor(tk) != 1},
             "tickers": self.tickers, "band_sigmas": self.band_sigmas, "band_min_bps": self.band_min_bps,
             "next_order_id": self.next_order_id, "next_trade_id": self.next_trade_id,
             "accounts": [{"id": a.id, "kind": a.kind, "cash_units": a.cash_units, "positions": a.positions,
@@ -512,17 +528,28 @@ class Exchange:
         return x
 
     def _restore(self, d: dict) -> None:
-        """Accounts, open orders (with their time priority), references and ids from state_dict()."""
+        """Accounts, open orders (with their time priority), references and ids from state_dict().
+        Quantities saved under a larger contract are converted to today's contract size, so
+        every position, order and limit keeps its value (cash and prices do not change)."""
+        saved = d.get("contract_divisors", {})       # absent before 2026-12-22: 1 everywhere
+
+        def convert(tk: str, qty: int) -> int:
+            new, old = contract_divisor(tk), saved.get(tk, 1)
+            if new % old:
+                raise ValueError(f"{tk}: cannot convert quantities from contract divisor {old} to {new}")
+            return qty * (new // old)
         self.next_order_id, self.next_trade_id = d["next_order_id"], d["next_trade_id"]
         self.accounts, self.open_by_account = {}, {}
         for a in d["accounts"]:
-            self.accounts[a["id"]] = Account(a["id"], a["kind"], a["cash_units"], dict(a["positions"]),
-                                             dict(a["position_limits"]))
+            self.accounts[a["id"]] = Account(a["id"], a["kind"], a["cash_units"],
+                                             {tk: convert(tk, q) for tk, q in a["positions"].items()},
+                                             {tk: convert(tk, q) for tk, q in a["position_limits"].items()})
             self.open_by_account[a["id"]] = {}
         for tk, r in d["refs"].items():
             self.refs[tk] = {**r, "as_of": to_utc(pd.Timestamp(r["as_of"]))}
         for od in d["open_orders"]:   # in id order, so time priority is kept
             o = Order.from_dict(od)
+            o.qty, o.remaining = convert(o.ticker, o.qty), convert(o.ticker, o.remaining)
             self.books[o.ticker].add(o)
             self.open_orders[o.id] = o
             self.open_by_account[o.account].setdefault(o.ticker, set()).add(o.id)

@@ -7,7 +7,7 @@ point); pass its `ticker` to use it. Without a ticker the ASX equity table appli
 """
 import math
 
-from config.market import ASX_PRICE_STEPS, PRICE_UNIT, TICK_OVERRIDES
+from config.market import ASX_PRICE_STEPS, CONTRACT_DIVISORS, PRICE_UNIT, TICK_OVERRIDES
 
 _SCALE = round(1 / PRICE_UNIT)
 
@@ -19,6 +19,12 @@ def _table(steps) -> tuple:
 
 _STEPS = _table(ASX_PRICE_STEPS)
 _OVERRIDES = {tk: _table(((None, step),)) for tk, step in TICK_OVERRIDES.items()}
+
+
+def contract_divisor(ticker: str | None) -> int:
+    """Contracts that make A$1 per A$1 (or point) of price: a trade of q contracts at price p
+    is worth p * q / contract_divisor. 1 for stocks (config/market.py CONTRACT_DIVISORS)."""
+    return CONTRACT_DIVISORS.get(ticker, 1)
 
 
 def to_units(price: float) -> int:

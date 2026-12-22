@@ -158,7 +158,7 @@ td button:hover{border-color:var(--muted)}
 
 /* plain-words session and the details popover */
 .px-block small b{font-weight:500}
-.sess{max-width:300px}
+.sess{max-width:300px;flex:0 1 300px;min-width:150px}
 .sess>span:last-child{white-space:normal;font-size:12px;color:var(--muted);line-height:1.3}
 .state-chip.overnight,.state-chip.weekend,.state-chip.opening{color:var(--accent);background:var(--accent-wash)}
 .state-chip.halted{color:var(--short);background:var(--short-wash)}
@@ -228,7 +228,7 @@ details.more[open]{display:flex;flex-direction:column;gap:10px}
     </button>
     <div class="px-block"><span class="bigprice" id="markPx">…</span><small><b id="chg">…</b> since ASX close</small></div>
     <div class="hstat" id="indBox" hidden><span>Indicated open <span id="indFor"></span></span><span><span id="indPx">…</span> <span id="indPct"></span></span></div>
-    <div class="hstat"><span>24h volume</span><span id="vol24">…</span></div>
+    <div class="hstat" title="Paper trades in the last 24 hours, nearly all made by our own bots"><span>24h simulated volume</span><span id="vol24">…</span></div>
     <div class="hstat sess"><span><span class="state-chip" id="stateChip">…</span></span><span id="stateTxt">…</span></div>
     <span class="ann-chip" id="annChip" hidden></span>
     <button class="info-btn" id="infoBtn" aria-haspopup="dialog" aria-expanded="false">
@@ -308,7 +308,7 @@ details.more[open]{display:flex;flex-direction:column;gap:10px}
       <span>Margin used</span><span id="aIm">–</span>
       <span>Free margin</span><span id="aFree">–</span>
     </div>
-    <p class="note">Paper money only: A$100,000 to start. Trade 24/7. While the ASX is shut the price comes from our overnight model; leverage is lower then (5x overnight, 3x at weekends).</p>
+    <p class="note">Paper money only: A$100,000 to start. Trade 24/7. The order book and most trades come from our own bots, not other people. While the ASX is shut the price comes from our overnight model; leverage is lower then (5x overnight, 3x at weekends).</p>
   </aside>
 
   <section class="bottom" aria-label="Positions and orders">
@@ -371,6 +371,7 @@ let lastCandleTime = 0, candleKey = "";
 
 const code = tk => mkts[tk]?.code || (tk === "^AXJO" ? "XJO" : tk.replace(/\.AX$/, ""));
 const unitOf = tk => mkts[tk]?.unit || "shares";
+const contractSize = tk => mkts[tk]?.contract_size ?? 1;      // A$ value of one contract = price * this
 const dp = p => p == null ? 2 : (p >= 1000 ? 1 : p < 0.1 ? 4 : p < 2 ? 3 : 2);   // the index (0.1-point steps) is the only market over 1,000
 const fmtPct = v => v == null || !isFinite(v) ? "–" : Math.abs(v) < 0.005 ? "0.00%" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(2) + "%";
 const fmtVol = v => { if (!v) return "–"; const u = [[1e9, "B"], [1e6, "M"], [1e3, "K"]].find(([k]) => v >= k);
@@ -603,7 +604,7 @@ async function renderFills() {
     const buy = mine(t.buyer); const tr = el("tr");
     tr.append(el("td", "faint", fmtTime(Date.parse(t.ts) / 1000, true)), el("td", null, code(t.ticker)),
       el("td", buy ? "up" : "down", buy ? "Buy" : "Sell"), el("td", "r", fmtPx(t.price)), el("td", "r", fmtInt(t.qty)),
-      el("td", "r", fmtAud(t.qty * t.price)));
+      el("td", "r", fmtAud(t.notional ?? t.qty * t.price)));
     return tr;
   }));
 }
@@ -635,13 +636,13 @@ function updateEstimate() {
   const q = parseInt($("#qty").value, 10), p = orderPrice(), lev = +$("#lev").value;
   $("#levVal").textContent = lev;
   if (!(q > 0) || !(p > 0)) { ["#ordVal", "#ordMargin", "#ordFee"].forEach(s => $(s).textContent = "–"); $("#notional").textContent = ""; return; }
-  const v = q * p;
+  const v = q * p * contractSize(ticker);
   $("#notional").textContent = "≈ " + fmtAud(v);
   $("#ordVal").textContent = fmtAud(v); $("#ordMargin").textContent = fmtAud(v / lev);
   $("#ordFee").textContent = otype === "market" ? fmtAud(v * 4.5e-4) : fmtAud(v * 1.5e-4) + " if it rests";
 }
 function fillPct(pct) {
-  const p = orderPrice(), lev = +$("#lev").value;
+  const p = orderPrice() * contractSize(ticker), lev = +$("#lev").value;      // A$ per contract
   if (!summary || !(p > 0)) return;
   const free = Math.max(0, summary.free_margin);
   $("#qty").value = Math.floor(free * lev * pct / 100 / p / (1 + 4.5e-4 * lev));

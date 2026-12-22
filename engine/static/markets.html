@@ -125,15 +125,16 @@ main{max-width:1080px;margin:0 auto;padding:24px 16px 40px}
       <span role="columnheader">Price</span>
       <span role="columnheader" title="Change since the last official ASX close">Change</span>
       <span role="columnheader" id="indHead" title="Where the market should open on the ASX, from the overnight model">Indicated open</span>
-      <span role="columnheader">24h volume</span>
+      <span role="columnheader" title="Paper trades in the last 24 hours, nearly all made by our own bots">24h simulated volume</span>
       <span role="columnheader">Status</span>
     </div>
     <div id="rows"></div>
   </div>
 
-  <p class="foot">Paper trading only: no real money. Each market is a perpetual (no expiry) that tracks the ASX price.
+  <p class="foot">Paper trading only: no real money. Order books, trades and volume are simulated: nearly all of them come from our own bots, not other people.
+    Each market is a perpetual (no expiry) that tracks the ASX price.
     Change is since the last official ASX close. ASX prices during the day are free data delayed about 20 minutes, carried forward to now.
-    The ASX 200 trades as XJO-PERP, A$1 per index point.</p>
+    The ASX 200 trades as XJO-PERP, A$0.10 per index point per contract.</p>
 </main>
 
 <script>
@@ -177,7 +178,7 @@ function row(m) {
   const chip2 = chip.cloneNode(true);
   meta.append(chip2);
   if (m.indicated_open != null) meta.append(el("span", null, "Opens ≈ " + fmtPx(m.indicated_open, m.tick)));
-  else if (m.volume_24h) meta.append(el("span", null, "Vol " + fmtVol(m.volume_24h)));
+  else if (m.volume_24h) meta.append(el("span", null, "Sim. vol " + fmtVol(m.volume_24h)));
   a.append(mkt, px, chg, ind, vol, st, meta);
   return a;
 }

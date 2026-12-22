@@ -27,7 +27,7 @@ import pandas as pd
 
 from config.market import MARKET_DISPLAY
 from config.universe_asx200 import ASX200
-from engine.ticks import tick_size
+from engine.ticks import contract_divisor, tick_size
 from ingest.durable import Unreadable, read_json, write_json
 from session.state import SYDNEY, is_trading_day, session_state, session_times, sydney_date, target_session, to_utc
 
@@ -72,7 +72,7 @@ class VolumeTracker:
             q.append([m, value])
 
     def on_trade(self, tr, exchange=None) -> None:
-        self.add(tr.ticker, tr.ts, tr.price * tr.qty)
+        self.add(tr.ticker, tr.ts, tr.notional)
 
     def total(self, ticker: str, now) -> float:
         q = self.buckets.get(ticker)
@@ -101,7 +101,8 @@ class VolumeTracker:
                     except (ValueError, KeyError, TypeError):
                         continue              # a half-written last line
                     if since < ts <= now:
-                        self.add(d["ticker"], ts, float(d["price"]) * float(d["qty"]))
+                        value = d.get("notional")     # logs before 2026-12-22 have none: qty was A$1 a point
+                        self.add(d["ticker"], ts, float(d["price"]) * float(d["qty"]) if value is None else float(value))
                         n += 1
         return n
 
@@ -258,6 +259,7 @@ def market_row(ticker: str, rec: dict | None, perps, volume: VolumeTracker, clos
     tgt = rec.get("target_session")
     return {"ticker": ticker, **display(ticker), "symbol": display(ticker)["code"] + "-PERP",
             "price": price, "mark": mark, "fair": oracle, "tick": tick_size(price or 1.0, ticker),
+            "contract_size": 1 / contract_divisor(ticker),        # value of a contract = price * this
             "last_close": last_close, "last_close_session": None if lc is None else lc[0].isoformat(),
             "change_pct": chg, "volume_24h": volume.total(ticker, now),
             "indicated_open": ind, "indicated_open_pct": ind_pct,

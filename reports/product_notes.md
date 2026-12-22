@@ -32,7 +32,7 @@ today. Change uses the raw close (as brokers show it), so an ex-dividend morning
 
 `^AXJO` is a perp-only market (`PERP_ONLY_TICKERS` in `config/market.py`): no spot book. Its
 fair price is the oracle's `^AXJO` record as published (overnight model, delayed index by day).
-One contract is A$1 per index point (about A$8,900), whole contracts. Price step 0.1 point
+One contract is A$0.10 per index point (about A$890; A$1 a point until 2026-12-22), whole contracts. Price step 0.1 point
 (`TICK_OVERRIDES`; about 0.1 bps), so the book reads 8,889.6 / 8,890.7. Bots quote it at 8x
 their stock sizes and inventory limits (`BOT_SIZE_SCALE`): on the live copy of the oracle
 (overnight, 2026-12-22) the book was about 1 bp wide (0.9 to 1.1 points) with A$1m+ a side
@@ -47,10 +47,17 @@ against a copy of the live oracle file and chart history)
 
 XJO has no chart history yet (the live service never charted it); it builds up from the first run.
 
+## Contract size and simulated activity (2026-12-22, cloud session)
+
+- `CONTRACT_DIVISORS` (`config/market.py`): 10 XJO contracts make A$1 a point. Prices, entry and
+  liquidation prices stay in points; money is price x contracts / 10. Quantities stay whole and
+  cash stays exact. A saved state from before the change is converted when it loads (contracts,
+  orders and bot limits x 10, cash unchanged). **One way:** older code would misread the new state.
+- Trades now carry `notional` (A$). Day logs from before have none and are read at A$1 a point.
+- Both pages say "24h simulated volume" and that the book and most trades are our own bots'.
+
 ## Open
 
-- Index contract size: 1 contract = A$8,900 is coarse for small accounts; a fractional or
-  smaller contract would need fractional quantities in the exchange.
 - 24 h volume after a restart is reloaded from the day trade files (`data/market/perps/trades/`).
 - The oracle could publish the previous official close in every state (a `prev_close` field)
   so the market service need not remember it; that is an oracle change for workstream A.

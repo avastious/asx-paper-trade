@@ -78,7 +78,7 @@ Do not start a phase beyond the plan in `reports/goal_plan.md` until the user as
 
 ## Decisions (2026-12-22, site and cloud)
 
-1. **Site.** `/` (`/markets`) lists the markets from `/api/markets` (`engine/markets.py`); `/trade?ticker=` is the trade page; `/chart` is back-end only. The ASX 200 (`^AXJO`) is a perp-only market, XJO-PERP (`PERP_ONLY_TICKERS`). Notes: `reports/product_notes.md`.
+1. **Site.** `/` (`/markets`) lists the markets from `/api/markets` (`engine/markets.py`); `/trade?ticker=` is the trade page; `/chart` is back-end only. The ASX 200 (`^AXJO`) is a perp-only market, XJO-PERP (`PERP_ONLY_TICKERS`), A$0.10 a point per contract (`CONTRACT_DIVISORS`). Notes: `reports/product_notes.md`.
 2. **Cloud.** Settings come from environment variables (`config/runtime.py`); with none set, local behaviour is unchanged. `engine/gateway.py` is the only public port. In public mode each account needs its own browser-made key and other traders' ids are hidden. Guides in `deploy/`, host comparison in `reports/cloud_hosting.md`. No host is signed up; that waits for the user.
 
 ## Hard rules

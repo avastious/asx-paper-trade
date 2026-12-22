@@ -6,7 +6,7 @@ the same price band around the oracle, the same integer cash units. A perp posit
 accounted as cash plus shares, like spot, except that shorts are allowed and orders are
 checked against margin instead of cash:
 
-    value(account)       = cash + sum(q * mark)
+    value(account)       = cash + sum(q * mark)       (q in shares; index contracts / divisor)
     maintenance(account) = sum(|q| * mark * maintenance_rate(state))
     initial(account)     = sum(worst-case |q| incl. open orders * mark / leverage)
 
@@ -43,10 +43,11 @@ from config.perps import (
     INSURANCE_ACCOUNT, INSURANCE_SEED_CASH, INSURANCE_UNWIND_MAX_NOTIONAL, LEVERAGE_SETTING_MAX,
     LIQ_TARGET_BUFFER, MAINTENANCE_FRACTION, MAKER_FEE_BPS, MARK_MAX_MOVE_BPS_PER_SECOND, TAKER_FEE_BPS,
 )
-from engine.exchange import UNITS_PER_DOLLAR, Account, Exchange, Order
+from engine.exchange import UNITS_PER_DOLLAR, Account, Exchange, Order, cash_units_of
 from engine.funding import FundingClock, funding_payments, premium
 from engine.margin import LeverageRamp, liquidation_price
 from engine.mark import MarkTracker
+from engine.ticks import contract_divisor
 from ingest.durable import read_json
 from session.policy import liquidations_allowed, max_leverage_for
 from session.state import SessionState, to_utc
@@ -252,20 +253,20 @@ class PerpExchange(Exchange):
             self._backstop(acct_id, now, value, mm, held)
             return
         closed_qty, closed_notional, unfilled = 0, 0.0, {}
-        for tk in sorted(held, key=lambda t: -abs(acct.positions[t]) * self._price_for(t)):
+        for tk in sorted(held, key=lambda t: -abs(self._notional(t, acct.positions[t]))):
             v, m = self.value(acct_id), self.maintenance(acct_id)
             if v >= (1 + LIQ_TARGET_BUFFER) * m:
                 break
             q = acct.positions[tk]
-            mark, mmr = self._price_for(tk), self.maintenance_rate_of(tk)
-            want = min(abs(q), math.ceil((m - v / (1 + LIQ_TARGET_BUFFER)) / (mark * mmr)))
+            mm_each = self._notional(tk, 1) * self.maintenance_rate_of(tk)
+            want = min(abs(q), math.ceil((m - v / (1 + LIQ_TARGET_BUFFER)) / mm_each))
             if want <= 0:
                 continue
             r = self.place(acct_id, tk, "sell" if q > 0 else "buy", want, now, order_type="market",
                            tag="liquidation", reduce_only=True)
             filled = sum(t.qty for t in r.trades) if r.ok else 0
             closed_qty += filled
-            closed_notional += sum(t.qty * t.price for t in r.trades) if r.ok else 0.0
+            closed_notional += sum(t.notional for t in r.trades) if r.ok else 0.0
             if filled < want:
                 unfilled[tk] = want - filled
         if unfilled and self.value(acct_id) < self.maintenance(acct_id):
@@ -274,7 +275,7 @@ class PerpExchange(Exchange):
                 for tk, n in unfilled.items():
                     q = acct.positions.get(tk, 0)
                     n = min(n, abs(q)) * (1 if q > 0 else -1)
-                    cash = round(n * self._price_for(tk) * UNITS_PER_DOLLAR)
+                    cash = round(self._notional(tk, n) * UNITS_PER_DOLLAR)
                     self._transfer_position(acct_id, INSURANCE_ACCOUNT, tk, n, cash)
                     closed_qty += abs(n)
                     closed_notional += abs(cash) / UNITS_PER_DOLLAR
@@ -292,7 +293,7 @@ class PerpExchange(Exchange):
         and pays any deficit. If it cannot pay the deficit, ADL instead."""
         acct = self.accounts[acct_id]
         held = {tk: q for tk, q in acct.positions.items() if q}
-        at_mark = {tk: round(q * self._price_for(tk) * UNITS_PER_DOLLAR) for tk, q in held.items()}
+        at_mark = {tk: round(self._notional(tk, q) * UNITS_PER_DOLLAR) for tk, q in held.items()}
         equity_units = acct.cash_units + sum(at_mark.values())
         deficit = max(0, -equity_units)
         notional = sum(abs(v) for v in at_mark.values()) / UNITS_PER_DOLLAR
@@ -325,7 +326,7 @@ class PerpExchange(Exchange):
                 lev = 1.0
             else:
                 v = self.value(a.id)
-                gross = sum(abs(qq) * self._price_for(t) for t, qq in a.positions.items() if qq)
+                gross = sum(abs(self._notional(t, qq)) for t, qq in a.positions.items() if qq)
                 lev = gross / v if v > 0 else 1e6
             rows.append((-(pnl_pct * lev), -abs(q), a.id))
         return [r[2] for r in sorted(rows)]
@@ -338,7 +339,7 @@ class PerpExchange(Exchange):
         deleveraged against users; what is left stays with it and is unwound through the book."""
         acct = self.accounts[acct_id]
         held = {tk: q for tk, q in acct.positions.items() if q}
-        at_mark = {tk: round(q * self._price_for(tk) * UNITS_PER_DOLLAR) for tk, q in held.items()}
+        at_mark = {tk: round(self._notional(tk, q) * UNITS_PER_DOLLAR) for tk, q in held.items()}
         equity_units = acct.cash_units + sum(at_mark.values())
         deficit = max(0, -equity_units)
         gross = sum(abs(v) for v in at_mark.values())
@@ -360,7 +361,7 @@ class PerpExchange(Exchange):
                 cash = amount - paid if take == remaining else round(amount * take / abs(q))
                 self._transfer_position(acct_id, cp, tk, sign * take, cash)
                 self.adl_log.append({"time": now.isoformat(), "bankrupt": acct_id, "counterparty": cp, "ticker": tk,
-                                     "qty": take, "price": abs(cash) / take / UNITS_PER_DOLLAR,
+                                     "qty": take, "price": abs(cash) / take / UNITS_PER_DOLLAR * contract_divisor(tk),
                                      "mark": self._price_for(tk), "state": self.oracle[tk]["state"]})
                 remaining -= take
                 paid += cash
@@ -371,7 +372,7 @@ class PerpExchange(Exchange):
         for tk, q in list(ins.positions.items()):
             if q == 0 or tk not in self.refs or self.liquidations_paused(tk, now):
                 continue
-            qty = min(abs(q), max(1, int(INSURANCE_UNWIND_MAX_NOTIONAL / self._price_for(tk))))
+            qty = min(abs(q), max(1, int(INSURANCE_UNWIND_MAX_NOTIONAL / self._notional(tk, 1))))
             self.place(INSURANCE_ACCOUNT, tk, "sell" if q > 0 else "buy", qty, now, order_type="market",
                        tag="insurance_unwind")
 
@@ -380,7 +381,7 @@ class PerpExchange(Exchange):
         for tk, info in self.funding.settle(hour).items():
             o = self.oracle[tk]
             pos = {a.id: a.positions.get(tk, 0) for a in self.accounts.values() if a.positions.get(tk, 0)}
-            pays, residue = funding_payments(pos, o["price"], info["rate"])
+            pays, residue = funding_payments(pos, o["price"] / contract_divisor(tk), info["rate"])
             for a, u in pays.items():
                 self.accounts[a].cash_units -= u
             ins.cash_units -= residue
@@ -408,15 +409,19 @@ class PerpExchange(Exchange):
             raise KeyError(f"no oracle or mark for {ticker}")
         return m
 
+    def _notional(self, ticker: str, qty: int) -> float:
+        """Signed A$ value of `qty` contracts at the mark."""
+        return qty * self._price_for(ticker) / contract_divisor(ticker)
+
     # --- valuation ----------------------------------------------------------------------------
 
     def value(self, account_id: str) -> float:
         acct = self.accounts[account_id]
-        return acct.cash_units / UNITS_PER_DOLLAR + sum(q * self._price_for(tk) for tk, q in acct.positions.items() if q)
+        return acct.cash_units / UNITS_PER_DOLLAR + sum(self._notional(tk, q) for tk, q in acct.positions.items() if q)
 
     def maintenance(self, account_id: str) -> float:
         acct = self.accounts[account_id]
-        return sum(abs(q) * self._price_for(tk) * self.maintenance_rate_of(tk)
+        return sum(abs(self._notional(tk, q)) * self.maintenance_rate_of(tk)
                    for tk, q in acct.positions.items() if q)
 
     def _open_qty(self, account_id: str, ticker: str) -> tuple[int, int]:
@@ -445,7 +450,7 @@ class PerpExchange(Exchange):
             worst = max(abs(pos + buys), abs(pos - sells))
             if worst:
                 lev = max(1, min(self.leverage_of(account_id, tk), self.max_leverage_of(tk)))
-                need += worst * self._price_for(tk) / lev
+                need += self._notional(tk, worst) / lev
         return need
 
     def below_maintenance(self, account_id: str) -> bool:
@@ -479,7 +484,7 @@ class PerpExchange(Exchange):
             return "reduce_only_would_increase"
         need = self.initial_required(acct.id, (ticker, side, qty))
         px = self._price_for(ticker) if units is None else max(units / UNITS_PER_DOLLAR, self._price_for(ticker))
-        fee = qty * px * TAKER_FEE_BPS / 1e4
+        fee = qty * px / contract_divisor(ticker) * TAKER_FEE_BPS / 1e4
         if self.value(acct.id) - fee < need:
             return "insufficient_margin"
         return None
@@ -509,7 +514,8 @@ class PerpExchange(Exchange):
         if isolated and ticker in self.oracle and side in ("buy", "sell") and isinstance(qty, int) and qty > 0 \
                 and not self._reducing(self.accounts[target], ticker, side, qty) and not reduce_only:
             px = self._price_for(ticker) if price is None else max(float(price), self._price_for(ticker))
-            need = self.initial_required(target, (ticker, side, qty)) + qty * px * TAKER_FEE_BPS / 1e4
+            need = self.initial_required(target, (ticker, side, qty)) \
+                + qty * px / contract_divisor(ticker) * TAKER_FEE_BPS / 1e4
             top_up = math.ceil((need - self.value(target)) * UNITS_PER_DOLLAR)
             if top_up > 0:
                 if self._free_units(account_id) < top_up:
@@ -565,9 +571,9 @@ class PerpExchange(Exchange):
             book[ticker] = price
 
     def _transfer_position(self, src: str, dst: str, ticker: str, qty: int, cash_units: int) -> None:
-        """Move `qty` shares of `ticker` (signed, as seen by src: src's position falls by qty)
+        """Move `qty` contracts of `ticker` (signed, as seen by src: src's position falls by qty)
         from src to dst, with dst paying src `cash_units` (negative: src pays dst)."""
-        price = abs(cash_units / qty) / UNITS_PER_DOLLAR if qty else 0.0
+        price = abs(cash_units / qty) / UNITS_PER_DOLLAR * contract_divisor(ticker) if qty else 0.0
         self._update_entry(src, ticker, -qty, price)
         self._update_entry(dst, ticker, qty, price)
         s, d = self.accounts[src], self.accounts[dst]
@@ -587,7 +593,7 @@ class PerpExchange(Exchange):
             acct = self.accounts[acct_id]
             if acct.kind == "insurance" or (acct.kind == "bot" and not HOUSE_BOTS_PAY_FEES):
                 continue
-            fee = round(units * qty * (TAKER_FEE_BPS if acct_id == taker else MAKER_FEE_BPS) / 1e4)
+            fee = round(cash_units_of(ticker, units, qty) * (TAKER_FEE_BPS if acct_id == taker else MAKER_FEE_BPS) / 1e4)
             acct.cash_units -= fee
             ins.cash_units += fee
             self.fees_units += fee
@@ -602,19 +608,19 @@ class PerpExchange(Exchange):
         rows = []
         for tk, q in held.items():
             mark, st, mmr = self._price_for(tk), self.state_of(tk), self.maintenance_rate_of(tk)
-            others = cash + sum(qq * self._price_for(t2) - abs(qq) * self._price_for(t2) * self.maintenance_rate_of(t2)
+            others = cash + sum(self._notional(t2, qq) - abs(self._notional(t2, qq)) * self.maintenance_rate_of(t2)
                                 for t2, qq in held.items() if t2 != tk)
             entry = self.entry_price(account_id, tk)
             rows.append({
                 "ticker": tk, "qty": q, "entry_price": entry, "mark": mark,
-                "oracle": self.oracle[tk]["price"], "state": st.value, "notional": abs(q) * mark,
-                "unrealised_pnl": None if entry is None else q * (mark - entry),
+                "oracle": self.oracle[tk]["price"], "state": st.value, "notional": abs(self._notional(tk, q)),
+                "unrealised_pnl": None if entry is None else q * (mark - entry) / contract_divisor(tk),
                 "leverage_setting": self.leverage_of(account_id, tk),
-                "effective_leverage": abs(q) * mark / value if value > 0 else None,
+                "effective_leverage": abs(self._notional(tk, q)) / value if value > 0 else None,
                 "max_leverage": self.max_leverage_of(tk),
                 "maintenance_rate": mmr, "maintenance_leverage": MAINTENANCE_FRACTION / mmr,
                 "leverage_phase": self.ramps[tk].phase,
-                "liquidation_price": liquidation_price(q, others, mmr),
+                "liquidation_price": liquidation_price(q / contract_divisor(tk), others, mmr),
             })
         return rows
 

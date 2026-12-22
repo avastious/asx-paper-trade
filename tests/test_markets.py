@@ -72,9 +72,9 @@ def test_xjo_is_a_perp_only_market_quoted_by_the_bots(svc):
     assert best_bid < 8890.0 < best_ask and (best_ask - best_bid) / 8890 < 10e-4   # under 10 bps wide
     for px, qty, _ in b["bids"] + b["asks"]:
         assert is_on_tick(px, IDX) and qty >= 1
-    assert sum(q for _, q, _ in b["bids"]) * 8890 > 1_000_000      # deep: over A$1m a side
+    assert sum(q for _, q, _ in b["bids"]) * 889 > 1_000_000      # deep: over A$1m a side
     assert s.handle("GET", f"/book?ticker={IDX}", now=t)[0] == 404   # no spot book for an index
-    # a user trades it like a stock perp: whole contracts, A$1 a point
+    # a user trades it like a stock perp: whole contracts, A$0.10 a point
     assert s.handle("POST", "/perp/accounts", {"id": "u1"}, now=t)[0] == 200
     code, r = s.handle("POST", "/perp/orders", {"account": "u1", "ticker": IDX, "side": "buy", "qty": 3,
                                                 "type": "market", "leverage": 3}, now=t)
@@ -105,7 +105,7 @@ def test_markets_api_overnight_then_day(svc):
     assert (x["status"], x["status_label"]) == ("overnight", "Overnight")
     assert "Price from the overnight model" in x["status_text"]
     assert rows[1]["name"] == "BHP" and rows[2]["name"] == "Commonwealth Bank"
-    assert x["volume_24h"] == pytest.approx(sum(tr.price * tr.qty for tr in s.perps.trades(IDX)))
+    assert x["volume_24h"] == pytest.approx(sum(tr.price * tr.qty / 10 for tr in s.perps.trades(IDX)))
 
     # next day, continuous: the oracle has no anchor close, the last one seen is kept
     s.save()
@@ -131,6 +131,13 @@ def test_pages_served(svc):
     code, page = s.handle("GET", "/trade", now=t)
     assert code == 200 and 'id="infoPop"' in page and "/api/markets" in page and 'href="/markets"' in page
     assert ">Back end<" not in page                      # back-end view only from the details popover
+
+
+def test_pages_say_the_volume_and_trades_are_simulated(svc):
+    s, _ = svc
+    markets, trade = (str(s.handle("GET", p, now=NIGHT)[1]) for p in ("/markets", "/trade"))
+    for page in (markets, trade):
+        assert "24h simulated volume" in page and "our own bots" in page
 
 
 def test_volume_tracker_window_and_reload(tmp_path):

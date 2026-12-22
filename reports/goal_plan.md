@@ -64,3 +64,5 @@ which need a card for sign-up.
   (`engine/gateway.py`), launcher with SIGTERM/backoff/watchdog, Dockerfile, `deploy/` guides;
   recommended host Oracle Cloud Always Free (Sydney), fallback Railway Free
   (`reports/cloud_hosting.md`). Sign-up awaits the user's approval.
+- 2026-12-22 (cloud session): VM setup tested on Linux, first-boot stop fixed; XJO contracts cut to
+  A$0.10 a point; volume and trades labelled as simulated. A is still only on the PC.

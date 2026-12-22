@@ -1,4 +1,4 @@
-# Handover (2026-12-22, from the PC session)
+# Handover (2026-12-22, from the PC session; updated by the cloud session)
 
 Start here; no need to reread the old chat. The goal is at the top of `CLAUDE.md`, the plan
 in `reports/goal_plan.md`: Hyperliquid for the ASX, a clean 24/7 paper-perp site with
@@ -25,7 +25,7 @@ before it finishes stops it. Its files, committed or not, are in
 ## Run and test
 
 - Tests: `uv run pytest`. Main, with the PC's `data/` cache: 388 passed. Without `data/`, some
-  tests skip and `test_universe.py::test_downloader_skips_cached_retries_once_on_rate_limit_then_stops` fails.
+  tests skip and none should fail (cloud session: 380 passed, 21 skipped).
 - On the PC the market runs by itself: Task Scheduler task "ASX Paper Market" starts it at
   login (`scripts/install_autostart.ps1`; remove with `uninstall_autostart.ps1`). So don't also
   run `engine.launch`: ports 8765 and 8766 are taken.
@@ -56,22 +56,22 @@ password steps themselves.
 
 ## Not verified
 
-- The Docker image has never been built (no Docker on the PC).
-- `deploy/setup_vm.sh`, the systemd unit and the Linux SIGTERM path have never run on Linux.
+- The Docker image has never been built (cloud session: base images could not be downloaded).
+- `deploy/setup_vm.sh`, systemd, Caddy and SIGTERM were tested on Linux with made-up prices. What
+  that did not cover is listed under "Linux test" in `reports/cloud_hosting.md`.
 - Yahoo may rate-limit cloud addresses; the live delayed prices depend on it.
 
 ## Known issues
 
 - Trade and chart logs grow about 20 to 40 MB a day with no pruning. Pruning deletes data, so
   it needs the user's OK.
-- XJO-PERP trades in whole contracts of about A$8,900, coarse for small accounts.
-- 24h volume and most trades are the paper bots and background flow, not real users. The site
-  should say so before it is public.
+- The XJO contract is now A$0.10 a point (about A$890). Saved state converts on first load and older
+  code would then misread it: copy `data/market` before updating the PC, in case you go back.
 - `ASX_DATA_DIR` moves only live and market state; the Yahoo cache stays in `<repo>/data`.
 
 ## Next steps
 
 1. Finish A; adopt or reject on its numbers.
-2. Build the image and run `setup_vm.sh` on a Linux machine.
+2. Build the Docker image (only needed for the Railway fallback).
 3. User decides on the host; then deploy, and stop the PC auto-start if its state is moved.
-4. Label simulated volume; smaller XJO contracts; log retention.
+4. Log retention (needs the user's OK). Simulated labels and smaller XJO contracts are done.

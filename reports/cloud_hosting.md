@@ -110,3 +110,20 @@ Hyperliquid xyz feeds (workstream A).
   "Back end" link when `/chart` is blocked (`deploy/README.md`).
 - `ingest/yahoo.DATA_DIR` is fixed to `<repo>/data`; reading `ASX_DATA_DIR` there (one line)
   would let the cache move with the state. Not needed for the recommended setups.
+
+## Linux test (2026-12-22)
+
+`setup_vm.sh --src` on Ubuntu 24.04 (amd64) in a container booted with systemd, with Oracle's
+closing REJECT firewall rule added, offline on **made-up** price history:
+
+- Install, a second run (nothing duplicated), firewall rules placed before the REJECT, Caddy HTTPS
+  with its local certificate, all 51 markets live, orders through the public gateway: all worked.
+- Memory about 260 to 290 MB (limit 900 MB).
+- Stop with SIGTERM: 1.5 s with state saved, and accounts intact after a restart.
+- Fixed: SIGTERM was ignored during the first-boot download, so systemd killed the launcher after
+  45 s. It now stops in under a second. The gateway also starts first and answers 502 "starting"
+  instead of refusing connections.
+
+Not tested: the Docker image (its base images could not be downloaded), the uv download from
+astral.sh (uv came from GitHub releases), `git clone` mode, `update.sh`, a real Let's Encrypt
+certificate, an ARM VM, and Yahoo, ASX and Hyperliquid from a cloud address.

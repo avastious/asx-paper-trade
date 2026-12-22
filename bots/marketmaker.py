@@ -17,6 +17,7 @@ from config.live import OPEN_SCHEDULE
 from config.market import BOT_SIZE_SCALE, LEARNING_FLOW_NORM_NOTIONAL, LEARNING_WEIGHT
 from engine.exchange import Exchange
 from engine.reference import Reference
+from engine.ticks import contract_divisor
 from session.state import session_times, sydney_date, to_utc
 
 
@@ -47,8 +48,9 @@ class MarketMakerBot:
         self.tickers.append(ticker)
 
     def params_for(self, ticker: str) -> BotParams:
-        """The bot's parameters in `ticker`'s market (sizes scaled by BOT_SIZE_SCALE)."""
-        k = BOT_SIZE_SCALE.get(ticker, 1.0)
+        """The bot's parameters in `ticker`'s market: sizes scaled by BOT_SIZE_SCALE and by the
+        contract divisor, so that size / fair price is a number of contracts."""
+        k = BOT_SIZE_SCALE.get(ticker, 1.0) * contract_divisor(ticker)
         if k == 1.0:
             return self.params
         return replace(self.params, size_notional=self.params.size_notional * k,
@@ -106,4 +108,5 @@ class MarketMakerBot:
     def pnl(self, prices: dict[str, float]) -> float:
         """Mark-to-reference PnL: cash plus inventory valued at the reference prices (bots start flat)."""
         acct = self.x.accounts[self.name]
-        return acct.cash_units / 1000 + sum(q * prices[tk] for tk, q in acct.positions.items() if q)
+        return acct.cash_units / 1000 + sum(q * prices[tk] / contract_divisor(tk)
+                                              for tk, q in acct.positions.items() if q)

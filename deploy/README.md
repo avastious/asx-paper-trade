@@ -11,7 +11,8 @@ Host comparison and the reasons for the choice: `reports/cloud_hosting.md`.
 | [oracle-cloud.md](oracle-cloud.md) (recommended) | Oracle Cloud Always Free VM, Sydney or Melbourne | free, no time limit | yes, identity check only (temporary hold, no charge) |
 | [railway.md](railway.md) (best-effort fallback) | Railway Free plan, Docker | free, $5 a month of usage | no |
 
-No step in these guides has been carried out yet. The sign-up and every login are for the
+No host is set up yet. `setup_vm.sh`, the systemd unit and Caddy were tested on 2026-12-22 in an
+Ubuntu 24.04 container running systemd (details: `reports/cloud_hosting.md`). The sign-up and every login are for the
 user to do and approve.
 
 ## Files
