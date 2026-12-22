@@ -20,7 +20,7 @@ from pathlib import Path
 import pandas as pd
 
 from config.live import LIVE_TICKERS, XYZ_LIVE_KEEP_MINUTES, XYZ_OVERNIGHT_DRIVERS
-from config.universe import DAILY_PERIOD, HOURLY_PERIOD, LIVE_DRIVERS
+from config.universe import DAILY_PERIOD, HOURLY_PERIOD, LIVE_DRIVERS, LIVE_EXTRA_DRIVERS
 from ingest.hyperliquid import XYZ_DRIVERS, fetch_hourly_xyz
 from ingest.yahoo import DATA_DIR, fetch_daily, fetch_hourly
 from session.state import session_times, to_utc
@@ -84,6 +84,10 @@ class MarketData:
     def without_xyz(self) -> "MarketData":
         """Same data with the xyz perps removed (the Yahoo-only model, as in Phase 0/1)."""
         return MarketData(self.daily, self.hourly, self.actions)
+
+    def phase0(self) -> "MarketData":
+        """Same data with only the original model's drivers (no xyz perps, no extra US prices)."""
+        return MarketData(self.daily, {k: v for k, v in self.hourly.items() if k not in LIVE_EXTRA_DRIVERS}, self.actions)
 
     def add_xyz_mids(self, mids: dict[str, float], at, keep_minutes: float = XYZ_LIVE_KEEP_MINUTES) -> None:
         """Record live xyz mids sampled at `at` (UTC); keeps the last `keep_minutes` of samples."""

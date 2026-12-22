@@ -35,10 +35,10 @@ import numpy as np
 import pandas as pd
 
 from backtest.dataset import build_stock_frame, feature_columns
-from config.live import INDEX_OPEN_FROM_MEMBERS, MODEL_BLEND_MINUTES, XYZ_STALE_AFTER_MINUTES
+from config.live import INDEX_OPEN_FROM_MEMBERS, LIVE_TRAIN_MIN_DAYS, LIVE_TRAIN_WINDOW_DAYS, MODEL_BLEND_MINUTES, XYZ_STALE_AFTER_MINUTES
 from config.universe import (
     ASX_INDEX, AUDUSD, BAND_GROUPS, BAND_LOOKBACK_DAYS, BAND_MIN_GROUP, BAND_MIN_STOCK, BAND_QUANTILES,
-    COMMON_DRIVERS, RIDGE_CV_SPLITS, SNAPSHOTS, TRAIN_WINDOW_DAYS, US_LISTINGS,
+    COMMON_DRIVERS, RIDGE_CV_SPLITS, SNAPSHOTS, US_LISTINGS, us_extras,
 )
 from fairvalue.bands import calibrate_bands
 from fairvalue.features import in_aud_terms
@@ -147,9 +147,15 @@ def xyz_level_before(bars: pd.DataFrame | None, live: pd.DataFrame | None, at) -
     return best, when
 
 
+def extras_in(ticker: str, hourly: dict) -> list[str]:
+    """The ticker's extra US drivers (config.universe.us_extras) that `hourly` holds; without
+    them (Phase 0 data) the model is the original one."""
+    return [d for d in us_extras(ticker) if d in hourly]
+
+
 def live_features(hourly: dict[str, pd.DataFrame], anchor, at, us_listing: str | None,
                   xyz: dict[str, pd.DataFrame] | None = None, xyz_live: dict[str, pd.DataFrame] | None = None,
-                  xyz_stale_minutes: float = XYZ_STALE_AFTER_MINUTES):
+                  xyz_stale_minutes: float = XYZ_STALE_AFTER_MINUTES, extra=()):
     """Driver log returns from the anchor (bars closed at or before it) to `at` (bars closed
     strictly before it), in the Phase 0 feature order; plus each driver's as-of close time.
 
@@ -174,11 +180,11 @@ def live_features(hourly: dict[str, pd.DataFrame], anchor, at, us_listing: str |
         bars = hourly[name]
         feats[f"{FEATURE_PREFIX}{name}"] = float(np.log(level_before(bars, at)[0] / level_at_or_before(bars, anchor)))
         asof[name] = last_close_time_before(bars, at)
-    if us_listing:
-        bars = hourly[us_listing]
+    for listing in ([us_listing] if us_listing else []) + list(extra):
+        bars = hourly[listing]
         usd = float(np.log(level_before(bars, at)[0] / level_at_or_before(bars, anchor)))
-        feats[f"{FEATURE_PREFIX}{us_listing}_aud"] = float(in_aud_terms(usd, feats[f"{FEATURE_PREFIX}{AUDUSD}"]))
-        asof[us_listing] = last_close_time_before(bars, at)
+        feats[f"{FEATURE_PREFIX}{listing}_aud"] = float(in_aud_terms(usd, feats[f"{FEATURE_PREFIX}{AUDUSD}"]))
+        asof[listing] = last_close_time_before(bars, at)
     return feats, asof
 
 
@@ -230,9 +236,10 @@ class ModelSet:
         )
 
 
-def _final_fit(X: np.ndarray, y: np.ndarray, usable: np.ndarray, alphas, cv_splits: int, window: int):
+def _final_fit(X: np.ndarray, y: np.ndarray, usable: np.ndarray, alphas, cv_splits: int, window: int,
+               min_window: int):
     train = np.flatnonzero(usable)[-window:]
-    if len(train) < window:
+    if len(train) < min_window:
         return None
     Xt, yt = X[train], y[train]
     alpha = select_alpha_walk_forward(Xt, yt, np.asarray(alphas, dtype=float), cv_splits)
@@ -250,7 +257,8 @@ def refit(
     target: date,
     tickers: list[str],
     alphas,
-    window: int = TRAIN_WINDOW_DAYS,
+    window: int = LIVE_TRAIN_WINDOW_DAYS,
+    min_window: int = LIVE_TRAIN_MIN_DAYS,
     cv_splits: int = RIDGE_CV_SPLITS,
     oos_cache: dict | None = None,
 ) -> ModelSet:
@@ -280,7 +288,7 @@ def refit(
     for label in SNAPSHOTS:
         long_parts, finals = [], {}
         for tk in tickers:
-            frame = build_stock_frame(daily[tk], cal, hourly, label, US_LISTINGS.get(tk))
+            frame = build_stock_frame(daily[tk], cal, hourly, label, US_LISTINGS.get(tk), extras_in(tk, hourly))
             frame = frame[frame.index < target]
             feats = feature_columns(frame)
             X = frame[feats].to_numpy(dtype=float)
@@ -290,7 +298,8 @@ def refit(
             want = [i for i, d in enumerate(dates) if d >= lookback_start]
             missing = np.array([i for i in want if (tk, label, dates[i]) not in cache], dtype=int)
             if len(missing):
-                p = rolling_predictions(X, y, usable, frame.index, fitter, window, rows=missing)
+                p = rolling_predictions(X, y, usable, frame.index, fitter, window, rows=missing,
+                                        min_window=min(window, min_window))
                 for i in missing:
                     cache[(tk, label, dates[i])] = tuple(p.iloc[i][["pred", "lo", "hi"]].to_numpy(dtype=float))
             pred = np.full(len(dates), np.nan)
@@ -302,7 +311,7 @@ def refit(
                 "session_date": dates, "stock": tk, "snapshot": label, "method": "model",
                 "pred": pred, "lo": lo, "hi": hi, "actual": y, "flagged": frame["flagged"].to_numpy(dtype=bool),
             })
-            fit = _final_fit(X, y, usable, alphas, cv_splits, window)
+            fit = _final_fit(X, y, usable, alphas, cv_splits, window, min(window, min_window))
             if fit is None:
                 continue
             finals[tk] = (feats, fit)

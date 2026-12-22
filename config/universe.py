@@ -70,9 +70,29 @@ COMMON_DRIVERS = [ES, AUDUSD, "HG=F", "GC=F", "CL=F"]
 US_LISTINGS = {"BHP.AX": "BHP", "RMD.AX": "RMD",
                "AMC.AX": "AMCR", "NEM.AX": "NEM", "NWS.AX": "NWS", "XYZ.AX": "XYZ"}
 
+# Extra US-listed prices the live model uses for the ASX open (backtest.open_drivers, 2026-12-22):
+# EWA (US fund of Australian shares) for every stock, US funds that match the stock's sector,
+# and the US listings of Rio Tinto plc and Woodside. In AUD terms, like US_LISTINGS. Phase 0
+# backtests do not use them.
+SECTOR_FUNDS = {"Financials": ["XLF"], "Materials": ["XME", "GDX", "VALE"], "Energy": ["XLE"],
+                "Healthcare": ["XLV"], "Information Technology": ["XLK"], "Real Estate": ["VNQ"],
+                "Consumer Staples": ["XLP"], "Consumer Discretionary": ["IWM"], "Industrials": ["IWM"],
+                "Communication Services": ["XLK"], "Utilities": ["XLP"]}
+RELATED_ADR = {"RIO.AX": "RIO", "WDS.AX": "WDS", "FMG.AX": "RIO", "S32.AX": "RIO", "STO.AX": "WDS"}
+
+
+def us_extras(ticker: str) -> list[str]:
+    """The extra US-listed drivers of one ASX ticker, in feature order."""
+    if ticker == ASX_INDEX:
+        return ["EWA", "XLF", "XME"]
+    return ["EWA"] + SECTOR_FUNDS.get(SECTORS.get(ticker), []) + ([RELATED_ADR[ticker]] if ticker in RELATED_ADR else [])
+
+
+LIVE_EXTRA_DRIVERS = sorted({d for t in [*LIVE_STOCKS, ASX_INDEX] for d in us_extras(t)})
+
 # Every hourly driver (the backtest loads them all); the live services fetch LIVE_DRIVERS.
 HOURLY_DRIVERS = COMMON_DRIVERS + sorted(set(US_LISTINGS.values()))
-LIVE_DRIVERS = COMMON_DRIVERS + sorted({US_LISTINGS[t] for t in LIVE_STOCKS if t in US_LISTINGS})
+LIVE_DRIVERS = COMMON_DRIVERS + sorted({US_LISTINGS[t] for t in LIVE_STOCKS if t in US_LISTINGS}) + LIVE_EXTRA_DRIVERS
 
 # Regular-session close of the US listings, as (IANA zone, local wall-clock time).
 # Yahoo's last hourly bar of a NYSE day starts at 15:30 and ends at this close,
@@ -81,7 +101,8 @@ LIVE_DRIVERS = COMMON_DRIVERS + sorted({US_LISTINGS[t] for t in LIVE_STOCKS if t
 # conservative start + 1h close time.
 NEW_YORK_TZ = "America/New_York"
 US_EQUITY_CLOSE = time(16, 0)
-HOURLY_SESSION_CLOSE = {listing: (NEW_YORK_TZ, US_EQUITY_CLOSE) for listing in US_LISTINGS.values()}
+HOURLY_SESSION_CLOSE = {listing: (NEW_YORK_TZ, US_EQUITY_CLOSE) 
+                        for listing in [*US_LISTINGS.values(), *LIVE_EXTRA_DRIVERS]}
 
 # Anchor: the official ASX close (closing auction, ~16:10 Sydney).
 ANCHOR_TIME = time(16, 10)

@@ -83,6 +83,7 @@ Do not start a phase beyond the plan in `reports/goal_plan.md` until the user as
 3. **Accuracy.** Overnight and at weekends the returns of ES=F, HG=F, GC=F and CL=F come from Hyperliquid's 24/7 xyz perps (`XYZ_OVERNIGHT_DRIVERS`, `config/live.py`), falling back to Yahoo when a perp is over 90 minutes old. The ASX 200's open target is rebuilt from its members (`fairvalue/index.py`), because Yahoo's index open is the previous close. Backtest: `uv run python -m backtest.xyz --universe top50`; numbers in `reports/accuracy_xyz.md`. Re-run it as xyz history builds up (from 28 May 2026).
 4. **Contract sizes.** `CONTRACT_DIVISORS` (`config/market.py`, maths in `engine/contracts.py`): one XJO contract is A$0.01 a point (about A$89). Use `Trade.value` or `notional()`, never price x qty. A changed divisor rescales saved state once on load; older code must not load that state.
 5. **Account recovery.** Cookie backup in the gateway plus a recovery code on the trade page (`reports/product_notes.md`).
+6. **Open model.** Live training window is up to 500 days (min 250) and each ticker gets extra US-listed drivers (`us_extras`, `config/universe.py`: EWA, sector funds, Rio and Woodside listings). Chosen on Jul 2025 to Apr 2026, confirmed on Apr to Dec 2026: `backtest.open_drivers`, `reports/accuracy_open.md`. Phase 0 checks use `MarketData.phase0()` and `train_window=250`.
 
 ## Hard rules
 

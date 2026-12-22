@@ -22,12 +22,12 @@ def _instants(cal: pd.DataFrame, label: str) -> tuple[pd.DatetimeIndex, pd.Datet
 
 
 def _driver_features(
-    hourly: dict[str, pd.DataFrame], anchors, snaps, us_listing: str | None
+    hourly: dict[str, pd.DataFrame], anchors, snaps, us_listing: str | None, extra=()
 ) -> dict[str, np.ndarray]:
     feats = {f"{FEATURE_PREFIX}{name}": driver_log_return(hourly[name], anchors, snaps) for name in COMMON_DRIVERS}
-    if us_listing:
-        usd = driver_log_return(hourly[us_listing], anchors, snaps)
-        feats[f"{FEATURE_PREFIX}{us_listing}_aud"] = in_aud_terms(usd, feats[f"{FEATURE_PREFIX}{AUDUSD}"])
+    for listing in ([us_listing] if us_listing else []) + list(extra):
+        usd = driver_log_return(hourly[listing], anchors, snaps)
+        feats[f"{FEATURE_PREFIX}{listing}_aud"] = in_aud_terms(usd, feats[f"{FEATURE_PREFIX}{AUDUSD}"])
     return feats
 
 
@@ -37,11 +37,13 @@ def build_stock_frame(
     hourly: dict[str, pd.DataFrame],
     snapshot_label: str,
     us_listing: str | None = None,
+    extra=(),
 ) -> pd.DataFrame:
     """One row per target day D with the close-to-open target and the snapshot's features.
 
     Rows are kept only where the stock traded on the previous ASX trading day, so
-    the previous close is the official close at the anchor.
+    the previous close is the official close at the anchor. `extra` names further US-listed
+    drivers, taken in AUD terms like the US listing.
     """
     bars = add_close_to_open_targets(daily, prices_already_split_adjusted=True)
     bars = bars.join(flag_suspicious_opens(daily))
@@ -53,7 +55,7 @@ def build_stock_frame(
 
     anchors, snaps = _instants(frame, snapshot_label)
     frame["anchor_utc"], frame["snapshot_utc"] = anchors, snaps
-    for col, values in _driver_features(hourly, anchors, snaps, us_listing).items():
+    for col, values in _driver_features(hourly, anchors, snaps, us_listing, extra).items():
         frame[col] = values
 
     frame["raw_offset"] = np.log(frame["prev_close"] / frame["adj_prev_close"])

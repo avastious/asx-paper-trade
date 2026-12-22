@@ -30,14 +30,14 @@ import numpy as np
 import pandas as pd
 
 from config.live import (
-    DRIVER_STALE_AFTER_MINUTES, FUTURES_DAILY_BREAK, LIVE_RIDGE_ALPHAS, LIVE_TICKERS, NEW_YORK_TZ, NOWCAST_HOLD_MAX_MINUTES,
-    OPEN_SCHEDULE, QUOTE_STALE_AFTER_MINUTES, US_EQUITY_CLOSE, US_EQUITY_OPEN,
+    DRIVER_STALE_AFTER_MINUTES, FUTURES_DAILY_BREAK, LIVE_RIDGE_ALPHAS, LIVE_TICKERS,
+    LIVE_TRAIN_WINDOW_DAYS, NEW_YORK_TZ, NOWCAST_HOLD_MAX_MINUTES, OPEN_SCHEDULE, QUOTE_STALE_AFTER_MINUTES, US_EQUITY_CLOSE, US_EQUITY_OPEN,
 )
-from config.universe import ASX_INDEX, US_LISTINGS
+from config.universe import ASX_INDEX, LIVE_EXTRA_DRIVERS, US_LISTINGS
 from fairvalue.adjustments import adjusted_previous_close
 from fairvalue.index import index_dividend_points, index_weights
 from fairvalue.live import (
-    ModelSet, band_offsets_at, blended_prediction, live_features, model_label_at, model_weights_at, refit,
+    ModelSet, band_offsets_at, blended_prediction, extras_in, live_features, model_label_at, model_weights_at, refit,
 )
 from oracle.marketdata import MarketData, Quote
 from session.state import (
@@ -45,7 +45,7 @@ from session.state import (
     target_session, to_utc,
 )
 
-US_EQUITY_DRIVERS = set(US_LISTINGS.values())
+US_EQUITY_DRIVERS = set(US_LISTINGS.values()) | set(LIVE_EXTRA_DRIVERS)
 
 
 @dataclass
@@ -128,10 +128,12 @@ class FairPriceEngine:
         halted=frozenset(),
         frozen: dict[str, float] | None = None,
         model_dir: Path | None = None,
+        train_window: int = LIVE_TRAIN_WINDOW_DAYS,
     ):
         self.data = data
         self.tickers = list(tickers)
         self.alphas = tuple(alphas)
+        self.train_window = int(train_window)
         self.schedule = schedule
         self.quotes = dict(quotes or {})
         self.nowcaster = None
@@ -149,7 +151,8 @@ class FairPriceEngine:
         key = (target, self.data.last_data_day(self.tickers, target))
         if key not in self._models:
             view = self.data.view(at)
-            ms = refit(view.daily, view.hourly, target, self.tickers, self.alphas, oos_cache=self._oos_cache)
+            ms = refit(view.daily, view.hourly, target, self.tickers, self.alphas, window=self.train_window,
+                       oos_cache=self._oos_cache)
             self._models[key] = ms
             if self.model_dir is not None:
                 self.model_dir.mkdir(parents=True, exist_ok=True)
@@ -198,7 +201,8 @@ class FairPriceEngine:
         label = model_label_at(at, marks)
         model = models[label]
         feats, asof = live_features(self.data.hourly, anchor_time, at, US_LISTINGS.get(tk),
-                                    xyz=self.data.xyz, xyz_live=self.data.xyz_live)
+                                    xyz=self.data.xyz, xyz_live=self.data.xyz_live,
+                                    extra=extras_in(tk, self.data.hourly))
         bad = [k for k, v in feats.items() if not np.isfinite(v)]
         if bad:
             fp.flags.append("missing_driver_data:" + ",".join(bad))

@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from config.universe import US_LISTINGS
-from fairvalue.live import ModelSet, blended_prediction, live_features, model_label_at, model_weights_at
+from fairvalue.live import ModelSet, blended_prediction, extras_in, live_features, model_label_at, model_weights_at
 from ingest.yahoo import DATA_DIR
 from oracle.marketdata import MarketData
 from session.state import live_mark_instants, session_times
@@ -39,7 +39,8 @@ def mark_moves(models_dir: Path, data: MarketData) -> pd.DataFrame:
                 if mark >= max(b["close_time"].max() for b in data.hourly.values()):
                     continue
                 ts = [mark + k * MIN for k in range(0, 17) if mark + k * MIN <= marks[nxt]]
-                feats = [live_features(data.hourly, anchor, t, US_LISTINGS.get(tk))[0] for t in ts]
+                feats = [live_features(data.hourly, anchor, t, US_LISTINGS.get(tk),
+                                       extra=extras_in(tk, data.hourly))[0] for t in ts]
                 if any(not np.isfinite(v) for f in feats for v in f.values()):
                     continue
                 old = [models[model_label_at(t, marks)].predict(f) for t, f in zip(ts, feats)]

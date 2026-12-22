@@ -69,3 +69,7 @@ which need a card for sign-up.
   (`engine/gateway.py`), launcher with SIGTERM/backoff/watchdog, Dockerfile, `deploy/` guides;
   recommended host Oracle Cloud Always Free (Sydney), fallback Railway Free
   (`reports/cloud_hosting.md`). Sign-up awaits the user's approval.
+- 2026-12-22 (A): extra US-listed prices and a 500-day window adopted for the open: error down about
+  2 bps (3%) on a held-out half, direction right 65.5% against 63.1% (`reports/accuracy_open.md`).
+- 2026-12-22 (B): account recovery (cookie backup and recovery code), ASX 200 contracts of about A$89,
+  order size in dollars, phone positions as cards, order book colours fixed.

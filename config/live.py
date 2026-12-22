@@ -181,6 +181,11 @@ XYZ_OVERNIGHT_DRIVERS = True
 XYZ_STALE_AFTER_MINUTES = 90
 XYZ_LIVE_KEEP_MINUTES = 120        # live mid samples kept in memory (hourly bars cover the rest)
 XYZ_HOURLY_FETCH_DAYS = 3          # each hourly refresh re-reads this much history (cache keeps the rest)
+# The live open model trains on up to this many days (at least the minimum) and uses the extra US
+# prices of config.universe.us_extras. Chosen on Jul 2025 to Apr 2026, confirmed on Apr to Dec
+# 2026 (reports/accuracy_open.md). Phase 0 keeps its 250 days.
+LIVE_TRAIN_WINDOW_DAYS = 500
+LIVE_TRAIN_MIN_DAYS = 250
 # The ^AXJO model's open target is rebuilt from the live members' opens (fairvalue/index.py):
 # Yahoo's ^AXJO "open" is the previous close, which taught the index model "no overnight move".
 INDEX_OPEN_FROM_MEMBERS = True

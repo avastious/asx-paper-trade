@@ -101,7 +101,7 @@ def test_replay_reproduces_phase0_at_the_marks(data):
     p0 = p0[(p0["method"] == "model") & p0["stock"].isin(TICKERS)]
     p0["session_date"] = p0["session_date"].dt.date
     p0 = p0.set_index(["session_date", "stock", "snapshot"])
-    engine = make_engine(data.without_xyz())     # Phase 0 is the Yahoo-only model
+    engine = make_engine(data.phase0(), train_window=250)     # the original model
     # BHP ex-dividend Thursday (AEST); summer Tuesday; mismatched-DST Tuesday; a Monday.
     days = [date(2026, 9, 3), date(2026, 12, 15), date(2026, 10, 20), date(2026, 11, 30)]
     checked = 0

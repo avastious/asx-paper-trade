@@ -81,4 +81,5 @@ password steps themselves.
 
 1. User: grant the `workflow` permission; push `linux-ci`, fix what Linux shows, merge it.
 2. User: decide on the host and sign up. Then deploy; stop the PC auto-start if its state moves.
-3. Accuracy at the open. Log retention (needs the user's OK to delete old logs).
+3. Accuracy after weekends (the open model's gain is unproven there: `reports/accuracy_open.md`).
+   Log retention (needs the user's OK to delete old logs).
