@@ -124,6 +124,12 @@ closing REJECT firewall rule added, offline on **made-up** price history:
   45 s. It now stops in under a second. The gateway also starts first and answers 502 "starting"
   instead of refusing connections.
 
-Not tested: the Docker image (its base images could not be downloaded), the uv download from
-astral.sh (uv came from GitHub releases), `git clone` mode, `update.sh`, a real Let's Encrypt
-certificate, an ARM VM, and Yahoo, ASX and Hyperliquid from a cloud address.
+Docker: the unmodified Dockerfile built in about 30 s and ran as the non-root user, health check
+answering, stop in 1.5 s with exit code 0, account kept in the volume. Docker Hub was rate-limiting, so
+the base was uv's `python3.12-bookworm-slim`, not `python:3.12-slim-bookworm` itself. Image: 971 MB on disk.
+
+Real data from this cloud address: the first-boot Yahoo download took about 2.5 minutes with no rate
+limit, and Hyperliquid and ASX announcements answered. Another host's address may differ.
+
+Not tested: the uv download from astral.sh (uv came from GitHub releases), `git clone` mode,
+`update.sh`, a real Let's Encrypt certificate and an ARM VM.

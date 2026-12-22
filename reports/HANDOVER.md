@@ -39,13 +39,16 @@ It also fixes the ASX 200: on main, XJO's indicated open is stuck near the last 
 40.4 bps for the previous close, 31.1 with the fix). Direction after weekends is slightly worse
 (63.3% to 62.4%).
 
-Reviewed in the cloud session (the backtest itself was not re-run: no data there). No look-ahead or
-UTC problems in the live code. **One bug to fix with the merge:** `live_features` checks the age of
+Reviewed in the cloud session, and the top-50 backtest re-run there on freshly downloaded data: same
+result (07:00 MAE 74.2 to 73.9; ASX 200 32.1 to 31.2, previous close 40.5). No look-ahead or UTC
+problems in the live code. **One bug to fix with the merge:** `live_features` checks the age of
 the current perp price but not of the price at the ASX close. With a gap in `data/hl1h_*.csv` (service
 off, then a holiday longer than the 3 days re-read each hour, such as Christmas) it uses a price from
 days before the close. A test case gave +296 bps where the true move was 0. Fix: use Yahoo when the
 bar at the close is over 90 minutes old, and set `XYZ_HOURLY_FETCH_DAYS` to 10. Merged locally with
-this fix and the new XJO contracts: 398 passed, 25 skipped.
+this fix and the new XJO contracts: 398 passed, 25 skipped without `data/`. A few minutes live on real
+prices (22 Dec, 19:53 Sydney): 51 markets, no flags, all four perps in `drivers_asof`, ASX 200 band
+about +/-0.5%. A weekend and a real open have not been seen live yet.
 
 ## C: cloud
 
@@ -62,10 +65,12 @@ password steps themselves.
 
 ## Not verified
 
-- The Docker image has never been built (cloud session: base images could not be downloaded).
+- The Docker image was built and run (trade, clean stop, state kept) on a stand-in for its base image,
+  uv's `python3.12-bookworm-slim`, because Docker Hub was rate-limiting. Not yet on Railway.
 - `deploy/setup_vm.sh`, systemd, Caddy and SIGTERM were tested on Linux with made-up prices. What
   that did not cover is listed under "Linux test" in `reports/cloud_hosting.md`.
-- Yahoo may rate-limit cloud addresses; the live delayed prices depend on it.
+- Yahoo may rate-limit cloud addresses; the live delayed prices depend on it. From the cloud session's
+  address the full first-boot download worked; the chosen host's address is untested.
 
 ## Known issues
 
@@ -79,6 +84,5 @@ password steps themselves.
 
 1. If the user agrees, merge A with the fix above, then check `latest.json` live: a sensible `^AXJO`
    band and `xyz:` names in `drivers_asof`.
-2. Build the Docker image (only needed for the Railway fallback).
-3. User decides on the host; then deploy, and stop the PC auto-start if its state is moved.
-4. Log retention (needs the user's OK). Simulated labels and smaller XJO contracts are done.
+2. User decides on the host; then deploy, and stop the PC auto-start if its state is moved.
+3. Log retention (needs the user's OK). Simulated labels and smaller XJO contracts are done.
