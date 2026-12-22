@@ -32,7 +32,10 @@ class Limited(Exception):
     pass
 
 
-def test_downloader_skips_cached_retries_once_on_rate_limit_then_stops():
+def test_downloader_skips_cached_retries_once_on_rate_limit_then_stops(tmp_path, monkeypatch):
+    import ingest.universe as iu
+    monkeypatch.setattr(iu, "_cache_path", lambda kind, name: tmp_path / f"{kind}_{name}.csv")
+    (tmp_path / "daily_CBA.AX.csv").write_text("cached")
     calls, slept = [], []
 
     def daily(name, period):

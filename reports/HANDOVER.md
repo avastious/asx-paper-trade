@@ -14,11 +14,12 @@ is phase 6. It was split between three agents:
 
 | Agent's brief | State | Branch |
 |---|---|---|
-| A: use Hyperliquid's 24/7 markets for overnight and weekend prices, if they backtest better | **Done and tested; not merged** | `workstream-a-accuracy` (`e4ecb7e`, already includes main) |
+| A: use Hyperliquid's 24/7 markets for overnight and weekend prices, if they backtest better | Done, merged to main, live on the PC | none left to merge |
 | B: markets page, simpler trade page, ASX 200 perp | Done, merged to main | none left to merge |
 | C: package for a free cloud host | Done, merged to main; not deployed | `workstream-c-cloud` (same as main) |
 
-No agents are running. Only A is left to review and merge.
+No agents are running and all three are merged. The original PC chat is carrying on the work
+(user, 2026-12-22), so don't start a second session on the same files.
 
 ## Run and test
 
@@ -45,13 +46,10 @@ passed, 2 skipped. 147 sessions, top 50 plus index, MAE / RMSE in bps:
 - The gain is small and not statistically significant (30 weekends and holidays), though it
   points the same way at every snapshot. Direction after weekends is slightly worse (63.3% to
   62.4%). The practical gain: weekend prices move instead of standing still.
-- **ASX 200 fix, the stronger reason to merge.** Yahoo's index "open" is just the previous
-  close, so the index model on main learned "no overnight move". XJO-PERP and its indicated
-  open on main are therefore stuck near the last close. The branch rebuilds the index open from
-  its members: 07:00 MAE 31.1 against 40.4 for the previous close.
-- Recommendation: merge, restart the task, then check `latest.json` for a sensible `^AXJO` band
-  and `xyz:` names in `drivers_asof`. Not yet run live. Add the decision and `uv run python -m
-  backtest.xyz` to `CLAUDE.md`.
+- **ASX 200 fix.** Yahoo's index "open" is just the previous close, so the old index model had
+  learned "no overnight move" with a 4-point band. The open is now rebuilt from its members:
+  07:00 MAE 31.1 against 40.4 for the previous close.
+- Checked live 2026-12-22 19:32 Sydney: XJO 8,878, 80% band 8,833 to 8,920, xyz mids fresh.
 
 ## C: cloud
 
@@ -68,6 +66,9 @@ password steps themselves.
 
 ## Not verified
 
+- Local branch `linux-ci` has a GitHub Actions workflow that runs the tests, `setup_vm.sh` and the
+  Docker image on Linux, with `deploy/smoke.sh` as the end-to-end check. Pushing it needs the
+  `workflow` permission on the PC's GitHub login, which the user must grant.
 - The Docker image has never been built (no Docker on the PC).
 - `deploy/setup_vm.sh`, the systemd unit and the Linux SIGTERM path have never run on Linux.
 - Yahoo may rate-limit cloud addresses; the live delayed prices depend on it.
@@ -77,13 +78,10 @@ password steps themselves.
 - Trade and chart logs grow about 20 to 40 MB a day with no pruning. Pruning deletes data, so
   it needs the user's OK.
 - XJO-PERP trades in whole contracts of about A$8,900, coarse for small accounts.
-- 24h volume and most trades are the paper bots and background flow, not real users. The site
-  should say so before it is public.
 - `ASX_DATA_DIR` moves only live and market state; the Yahoo cache stays in `<repo>/data`.
 
 ## Next steps
 
-1. Merge A if the user agrees, then check it live (above).
-2. Build the image and run `setup_vm.sh` on a Linux machine.
-3. User decides on the host; then deploy, and stop the PC auto-start if its state is moved.
-4. Label simulated volume; smaller XJO contracts; log retention.
+1. User: grant the `workflow` permission; push `linux-ci`, fix what Linux shows, merge it.
+2. User: decide on the host and sign up. Then deploy; stop the PC auto-start if its state moves.
+3. Smaller XJO contracts; log retention (needs the user's OK to delete old logs).
