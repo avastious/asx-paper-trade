@@ -23,8 +23,7 @@ No agents are running and all three are merged. The original PC chat is carrying
 
 ## Run and test
 
-- Tests: `uv run pytest`. Main, with the PC's `data/` cache: 388 passed. Without `data/`, some
-  tests skip and `test_universe.py::test_downloader_skips_cached_retries_once_on_rate_limit_then_stops` fails.
+- Tests: `uv run pytest` (407 passed, 2 skipped; more skip without the PC's `data/` cache).
 - On the PC the market runs by itself: Task Scheduler task "ASX Paper Market" starts it at
   login (`scripts/install_autostart.ps1`; remove with `uninstall_autostart.ps1`). So don't also
   run `engine.launch`: ports 8765 and 8766 are taken.
@@ -34,8 +33,7 @@ No agents are running and all three are merged. The original PC chat is carrying
 
 ## A: accuracy
 
-Full numbers: `reports/accuracy_xyz.md` on the branch. Tests there, with main merged in: 407
-passed, 2 skipped. 147 sessions, top 50 plus index, MAE / RMSE in bps:
+Full numbers: `reports/accuracy_xyz.md`. 147 sessions, top 50 plus index, MAE / RMSE in bps:
 
 | | Current model | With 24/7 markets | Previous close |
 |---|---|---|---|
@@ -84,4 +82,5 @@ password steps themselves.
 
 1. User: grant the `workflow` permission; push `linux-ci`, fix what Linux shows, merge it.
 2. User: decide on the host and sign up. Then deploy; stop the PC auto-start if its state moves.
-3. Smaller XJO contracts; log retention (needs the user's OK to delete old logs).
+3. A way to get a paper account back when a browser loses its storage (the id and key live
+   only there). Smaller XJO contracts; log retention (needs the user's OK to delete old logs).
