@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASX 24/7 · Markets (paper)</title>
+<!-- Markets home (workstream B): every market with its 24/7 price, change since the last
+     official ASX close, the indicated open while the ASX is shut, and 24 h volume.
+     Data: /api/markets (engine/markets.py). Aureous palette, as the trade page. Paper only. -->
+<style>
+:root{
+  --bg:#0C0D10; --panel:#131418; --raise:#1B1D22; --line:#272A31; --line-soft:#1E2026;
+  --text:#ECE8E1; --muted:#9B978F; --faint:#67645E;
+  --accent:#D1A85A; --accent-wash:rgba(209,168,90,.12);
+  --long:#26B58A; --long-wash:rgba(38,181,138,.13); --short:#E5575E; --short-wash:rgba(229,87,94,.13);
+  --font:"Inter","IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --r-panel:10px; --r-ctl:6px; --r-chip:4px;
+}
+*{box-sizing:border-box}
+html{color-scheme:dark}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.up{color:var(--long)} .down{color:var(--short)} .muted{color:var(--muted)} .faint{color:var(--faint)}
+[hidden]{display:none!important}
+
+.topbar{display:flex;align-items:center;gap:20px;padding:0 16px;height:50px;border-bottom:1px solid var(--line-soft);background:var(--panel)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.14em;font-size:14px;text-decoration:none}
+.brand svg{width:22px;height:22px;color:var(--accent)}
+.paper{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--accent);background:var(--accent-wash);padding:2px 7px;border-radius:var(--r-chip)}
+.nav{display:flex;gap:2px;align-self:stretch}
+.nav a{display:flex;align-items:center;color:var(--muted);text-decoration:none;font-weight:500;padding:0 10px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.nav a:hover{color:var(--text)} .nav a[aria-current=page]{color:var(--text);border-bottom-color:var(--accent)}
+.conn{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--long);box-shadow:0 0 0 3px var(--long-wash)}
+.conn.bad .dot{background:var(--short);box-shadow:0 0 0 3px var(--short-wash)}
+
+main{max-width:1080px;margin:0 auto;padding:24px 16px 40px}
+.hero{display:flex;flex-direction:column;gap:6px;margin-bottom:20px}
+.hero h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.01em}
+.status-line{display:flex;align-items:center;gap:10px;font-size:15px}
+.status-line .dot{flex:none}
+.status-line.closed .dot{background:var(--accent);box-shadow:0 0 0 3px var(--accent-wash)}
+.hero p{margin:0;color:var(--muted);font-size:13px;max-width:70ch}
+
+.tools{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+.search{flex:1;max-width:360px;display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-ctl);padding:0 12px}
+.search:focus-within{border-color:var(--muted)}
+.search svg{width:16px;height:16px;color:var(--faint);flex:none}
+.search input{flex:1;min-width:0;background:none;border:0;outline:none;color:var(--text);font:inherit;padding:10px 0}
+.count{color:var(--faint);font-size:12px;margin-left:auto}
+
+.list{background:var(--panel);border-radius:var(--r-panel);overflow:hidden}
+.head,.mrow{display:grid;grid-template-columns:minmax(180px,2.2fr) 1.2fr 1fr 1.5fr 1.1fr 1.1fr;align-items:center;gap:12px;padding:0 16px}
+.head{height:38px;font-size:11.5px;color:var(--faint);border-bottom:1px solid var(--line-soft)}
+.head span:not(:first-child),.mrow>.c:not(:first-child){text-align:right}
+.mrow{height:60px;border-bottom:1px solid var(--line-soft);text-decoration:none;cursor:pointer}
+.mrow:last-child{border-bottom:0}
+.mrow:hover{background:var(--raise)}
+.mrow.index{background:linear-gradient(90deg,var(--accent-wash),transparent 60%)}
+.mkt{display:flex;align-items:center;gap:11px;min-width:0}
+.ico{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:10.5px;font-weight:600;background:var(--raise);box-shadow:inset 0 0 0 1px var(--line)}
+.index .ico{color:var(--accent);box-shadow:inset 0 0 0 1px rgba(209,168,90,.4)}
+.mkt .nm{display:flex;flex-direction:column;min-width:0}
+.mkt b{font-weight:600}
+.mkt b small{font-weight:500;color:var(--faint);font-size:11px;margin-left:2px}
+.mkt .nm span{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.px{font-weight:600}
+.chg{font-weight:500}
+.ind small{display:block;font-size:11px;color:var(--faint)}
+.chip{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:var(--r-chip);background:var(--raise);color:var(--muted);white-space:nowrap}
+.chip.live{color:var(--long);background:var(--long-wash)}
+.chip.halted{color:var(--short);background:var(--short-wash)}
+.chip.overnight,.chip.weekend,.chip.opening{color:var(--accent);background:var(--accent-wash)}
+.empty{padding:36px 0;text-align:center;color:var(--faint)}
+.foot{margin-top:16px;color:var(--faint);font-size:12px;line-height:1.6}
+.foot a{color:var(--muted)}
+
+/* phones: two-line cards */
+@media (max-width:720px){
+  .topbar{gap:12px;padding:0 12px}
+  .brand .word{display:none}
+  main{padding:16px 10px 32px}
+  .hero h1{font-size:19px}
+  .head{display:none}
+  .mrow{grid-template-columns:1fr auto;grid-template-areas:"mkt px" "meta chg";height:auto;padding:11px 14px;row-gap:5px}
+  .mrow .mkt{grid-area:mkt} .mrow .px{grid-area:px}
+  .mrow .chg{grid-area:chg;text-align:right}
+  .mrow .meta{grid-area:meta;display:flex!important;gap:8px;align-items:center;font-size:12px;color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden}
+  .mrow .ind,.mrow .vol,.mrow .st{display:none}
+  .count{display:none}
+}
+.meta{display:none}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 17l5-6 4 3 6-8 3 3"/><path d="M3 21h18"/></svg>
+    <span class="word">ASX 24/7</span> <span class="paper">PAPER</span>
+  </a>
+  <nav class="nav" aria-label="Pages">
+    <a href="/markets" aria-current="page">Markets</a>
+    <a href="/trade">Trade</a>
+  </nav>
+  <span class="conn" id="conn"><span class="dot"></span><span id="connTxt">Connecting</span></span>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>ASX stocks and the ASX 200, around the clock</h1>
+    <div class="status-line" id="statusLine"><span class="dot"></span><span id="statusTxt">…</span></div>
+    <p id="heroNote">Prices update 24/7. While the ASX is shut they come from our overnight model, and before the open they show where each market should open.</p>
+  </section>
+
+  <div class="tools">
+    <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="q" placeholder="Search code or name" autocomplete="off" aria-label="Search markets"></label>
+    <span class="count" id="count"></span>
+  </div>
+
+  <div class="list" role="table" aria-label="Markets">
+    <div class="head" role="row">
+      <span role="columnheader">Market</span>
+      <span role="columnheader">Price</span>
+      <span role="columnheader" title="Change since the last official ASX close">Change</span>
+      <span role="columnheader" id="indHead" title="Where the market should open on the ASX, from the overnight model">Indicated open</span>
+      <span role="columnheader">24h volume</span>
+      <span role="columnheader">Status</span>
+    </div>
+    <div id="rows"></div>
+  </div>
+
+  <p class="foot">Paper trading only: no real money. Each market is a perpetual (no expiry) that tracks the ASX price.
+    Change is since the last official ASX close. ASX prices during the day are free data delayed about 20 minutes, carried forward to now.
+    The ASX 200 trades as XJO-PERP, A$1 per index point.</p>
+</main>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+let data = null;
+
+const decimals = tick => tick >= 1 ? 0 : tick >= 0.1 ? 1 : tick >= 0.01 ? 2 : 3;
+const fmtPx = (v, tick) => v == null || !isFinite(v) ? "–" : v.toLocaleString("en-AU", {minimumFractionDigits: decimals(tick), maximumFractionDigits: decimals(tick)});
+const fmtPct = v => v == null || !isFinite(v) ? "–" : Math.abs(v) < 0.005 ? "0.00%" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(2) + "%";
+const fmtVol = v => {
+  if (!v) return "–";
+  const u = [[1e9, "B"], [1e6, "M"], [1e3, "K"]].find(([k]) => v >= k);
+  return "$" + (u ? (v / u[0]).toFixed(v / u[0] >= 100 ? 0 : 1) + u[1] : v.toFixed(0));
+};
+const cls = v => v >= 0.005 ? "up" : v <= -0.005 ? "down" : "muted";
+const dayName = iso => iso ? new Date(iso + "T12:00:00Z").toLocaleDateString("en-AU", {weekday: "short", timeZone: "UTC"}) : "";
+function el(tag, c, text) { const e = document.createElement(tag); if (c) e.className = c; if (text != null) e.textContent = text; return e; }
+
+function row(m) {
+  const a = el("a", "mrow" + (m.kind === "index" ? " index" : ""));
+  a.href = "/trade?ticker=" + encodeURIComponent(m.ticker);
+  a.setAttribute("role", "row");
+  a.dataset.search = (m.code + " " + m.name + " " + m.symbol).toUpperCase();
+  const mkt = el("div", "c mkt");
+  const nm = el("div", "nm"); const b = el("b", null, m.code); b.append(el("small", null, "-PERP"));
+  nm.append(b, el("span", null, m.name));
+  mkt.append(el("span", "ico", m.code.slice(0, 3)), nm);
+  const px = el("div", "c px", fmtPx(m.price, m.tick));
+  const chg = el("div", "c chg " + cls(m.change_pct), fmtPct(m.change_pct));
+  chg.title = m.last_close == null ? "" : `Last ASX close ${fmtPx(m.last_close, m.tick)} (${m.last_close_session})`;
+  const ind = el("div", "c ind");
+  if (m.indicated_open != null) {
+    const v = el("span", null, fmtPx(m.indicated_open, m.tick));
+    const p = el("small", cls(m.indicated_open_pct), fmtPct(m.indicated_open_pct) + (m.indicated_open_for ? " · " + dayName(m.indicated_open_for) : ""));
+    ind.append(v, p);
+  } else ind.append(el("span", "faint", "–"));
+  const vol = el("div", "c vol muted", fmtVol(m.volume_24h));
+  const st = el("div", "c st"); const chip = el("span", "chip " + m.status, m.status_label); chip.title = m.status_text; st.append(chip);
+  const meta = el("div", "meta");
+  const chip2 = chip.cloneNode(true);
+  meta.append(chip2);
+  if (m.indicated_open != null) meta.append(el("span", null, "Opens ≈ " + fmtPx(m.indicated_open, m.tick)));
+  else if (m.volume_24h) meta.append(el("span", null, "Vol " + fmtVol(m.volume_24h)));
+  a.append(mkt, px, chg, ind, vol, st, meta);
+  return a;
+}
+
+function render() {
+  if (!data) return;
+  const q = $("#q").value.trim().toUpperCase();
+  const list = data.markets.filter(m => !q || (m.code + " " + m.name + " " + m.symbol).toUpperCase().includes(q));
+  const host = $("#rows");
+  host.replaceChildren(...(list.length ? list.map(row) : [el("div", "empty", "No market matches “" + $("#q").value.trim() + "”")]));
+  $("#count").textContent = `${list.length} market${list.length === 1 ? "" : "s"}`;
+  const mk = data.market;
+  $("#statusTxt").textContent = mk.open ? mk.text : mk.text.replace(/ Price from the overnight model\.$/, "");
+  $("#statusLine").className = "status-line" + (mk.open ? "" : " closed");
+  $("#heroNote").textContent = mk.open
+    ? "The ASX is trading. Prices follow the ASX (free data is 20 minutes late, so we carry it forward to now) and keep trading here after the close."
+    : "The ASX is shut. Prices here keep moving with overseas markets, from our overnight model, and the Indicated open shows where each market should open.";
+  $("#indHead").style.visibility = data.markets.some(m => m.indicated_open != null) ? "visible" : "hidden";
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/markets", {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    data = await r.json();
+    render();
+    $("#conn").classList.toggle("bad", !!data.oracle_stale);
+    $("#connTxt").textContent = data.oracle_stale ? "Prices paused" : "Live";
+  } catch (e) { $("#conn").classList.add("bad"); $("#connTxt").textContent = "Disconnected"; }
+}
+$("#q").addEventListener("input", render);
+$("#q").addEventListener("keydown", e => {
+  if (e.key === "Enter") { const first = $("#rows .mrow"); if (first) location.href = first.href; }
+  if (e.key === "Escape") { $("#q").value = ""; render(); }
+});
+load();
+setInterval(load, 3000);
+</script>
+</body>
+</html>
